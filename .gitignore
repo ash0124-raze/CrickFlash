@@ -4,6 +4,7 @@ data
 *.db
 *.db-wal
 *.db-shm
+*.tsbuildinfo
 .env
 client/dist
 server/dist
