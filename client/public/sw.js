@@ -1,6 +1,13 @@
-const SHELL_CACHE = 'krikbuzz-shell-v1';
-const API_CACHE = 'krikbuzz-api-v1';
-const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const SHELL_CACHE = 'crickflash-shell-v2';
+const API_CACHE = 'crickflash-api-v1';
+const SHELL_ASSETS = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/assets/crickflash-logo.png',
+  '/icon.svg',
+  '/assets/stadium-hero.jpg',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

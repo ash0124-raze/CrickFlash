@@ -40,6 +40,8 @@ export function toPublicUser(user: User): PublicUser {
     email: user.email,
     name: user.name,
     role: user.role,
+    ...(user.authProvider ? { authProvider: user.authProvider } : {}),
+    ...(user.avatarUrl ? { avatarUrl: user.avatarUrl } : {}),
   };
 }
 

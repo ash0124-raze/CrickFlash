@@ -5,7 +5,7 @@ interface ScorecardViewProps {
   match: MatchDetailView;
 }
 
-function InningsTable({ inn }: { inn: InningsSummarySnapshot }) {
+function InningsTable({ inn, isExternalFeed }: { inn: InningsSummarySnapshot; isExternalFeed: boolean }) {
   return (
     <div className="scorecard-block">
       <div className="scorecard-header">
@@ -38,7 +38,9 @@ function InningsTable({ inn }: { inn: InningsSummarySnapshot }) {
             {inn.battingCard.length === 0 ? (
               <tr>
                 <td colSpan={6} className="muted-xs">
-                  No batters have faced a delivery yet.
+                  {isExternalFeed
+                    ? `Live innings total (${inn.runs}/${inn.wickets} in ${inn.overs} ov) synced from CricketData.org. Individual batter cards appear when ball-by-ball scorer input is recorded.`
+                    : 'No batters have faced a delivery yet.'}
                 </td>
               </tr>
             ) : (
@@ -112,6 +114,13 @@ export function ScorecardView({ match }: ScorecardViewProps) {
   const [selectedInnings, setSelectedInnings] = useState<1 | 2>(match.currentInnings);
   const activeInn =
     selectedInnings === 2 && match.innings2 ? match.innings2 : match.innings1;
+  const inn1Short =
+    match.innings1.battingTeam === match.teamB ? match.teamBShort : match.teamAShort;
+  const inn2Short =
+    match.innings2?.battingTeam === match.teamA
+      ? match.teamAShort
+      : match.teamBShort;
+  const isExternalFeed = match.id.startsWith('cd-');
 
   return (
     <div className="panel-body">
@@ -123,7 +132,7 @@ export function ScorecardView({ match }: ScorecardViewProps) {
           className={selectedInnings === 1 ? 'active' : ''}
           onClick={() => setSelectedInnings(1)}
         >
-          1st Inn · {match.teamAShort} ({match.innings1.runs}/{match.innings1.wickets})
+          1st Inns, {inn1Short} ({match.innings1.runs}/{match.innings1.wickets})
         </button>
         <button
           type="button"
@@ -133,12 +142,12 @@ export function ScorecardView({ match }: ScorecardViewProps) {
           className={selectedInnings === 2 ? 'active' : ''}
           onClick={() => setSelectedInnings(2)}
         >
-          2nd Inn · {match.teamBShort}{' '}
+          2nd Inns, {inn2Short}{' '}
           {match.innings2 ? `(${match.innings2.runs}/${match.innings2.wickets})` : '(Yet to bat)'}
         </button>
       </div>
 
-      <InningsTable inn={activeInn} />
+      <InningsTable inn={activeInn} isExternalFeed={isExternalFeed} />
     </div>
   );
 }

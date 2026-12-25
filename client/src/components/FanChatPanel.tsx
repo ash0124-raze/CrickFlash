@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Send, ShieldAlert } from 'lucide-react';
 import { ApiError, api } from '../api';
 import { ChatMessageRecord, PublicUser } from '../types';
+import { SolarIcon } from './SolarIcon';
 
 interface FanChatPanelProps {
   matchId: string;
@@ -72,7 +72,7 @@ export function FanChatPanel({
       <div className="chat-messages" ref={listRef} aria-live="polite" aria-label="Live fan chat">
         {messages.length === 0 ? (
           <div className="empty-state">
-            <p>Stadium chat is quiet. Cheer for your team (5 msgs / 10s, AI moderated).</p>
+            <p>No messages yet. Cheer on your side or react to the last over.</p>
           </div>
         ) : (
           messages.map((m) => (
@@ -97,7 +97,7 @@ export function FanChatPanel({
 
       {error && (
         <div className={`alert ${modBlocked ? 'warning' : 'error'}`} role="alert">
-          {modBlocked && <ShieldAlert size={15} />}
+          {modBlocked && <SolarIcon name="shield-warning-linear" size={15} />}
           <span>{error}</span>
         </div>
       )}
@@ -115,7 +115,7 @@ export function FanChatPanel({
             value={text}
             maxLength={500}
             disabled={sending || isOffline}
-            placeholder={isOffline ? 'Offline — chat unavailable' : 'Drop a reaction (5 / 10s)...'}
+            placeholder={isOffline ? 'Offline — chat unavailable' : 'Write a message...'}
             aria-label="Fan chat message"
             onChange={(e) => setText(e.target.value)}
           />
@@ -125,7 +125,7 @@ export function FanChatPanel({
             disabled={sending || isOffline || !text.trim()}
             aria-label="Send chat message"
           >
-            <Send size={16} />
+            <SolarIcon name="plain-linear" size={16} />
           </button>
         </form>
       )}

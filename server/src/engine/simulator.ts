@@ -247,24 +247,43 @@ export function generateRealisticBallInput(ctx: {
 export class BallSimulator {
   private timer: NodeJS.Timeout | null = null;
   private isTicking = false;
+  private lastActivityAt = Date.now();
 
   constructor(
     private readonly store: MatchStore,
     private readonly wsHub: WsHub,
     private readonly ai: AiService,
-    private readonly intervalMs: number
+    private readonly intervalMs: number,
+    private readonly pauseWhenIdle = false
   ) {}
 
-  startAutoLoop(matchId = 'demo'): void {
+  notifyActivity(): void {
+    this.lastActivityAt = Date.now();
+  }
+
+  isIdlePaused(matchId = 'demo'): boolean {
+    if (!this.pauseWhenIdle) return false;
+    const hasWsViewers = this.wsHub.getConnectedCount(matchId) > 0;
+    const hasRecentHttp = Date.now() - this.lastActivityAt < 30_000;
+    return !hasWsViewers && !hasRecentHttp;
+  }
+
+  startAutoLoop(primaryMatchId: string | null = 'demo'): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
       if (this.isTicking) return;
       this.isTicking = true;
       void (async () => {
         try {
-          const match = await this.store.getMatchRecord(matchId);
-          if (match && match.autoSimulate && match.status !== 'paused') {
-            await this.simulateSingleBall(matchId);
+          const allMatches = await this.store.listMatches();
+          const targets = allMatches.filter((m) => {
+            if (m.id.startsWith('cd-')) return false;
+            if (!m.autoSimulate || m.status !== 'live') return false;
+            if (m.id === 'demo' && primaryMatchId === null) return false;
+            return !this.isIdlePaused(m.id);
+          });
+          for (const target of targets) {
+            await this.simulateSingleBall(target.id);
           }
         } catch (err) {
           console.error('[BallSimulator] Tick error:', err);

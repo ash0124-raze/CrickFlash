@@ -1,13 +1,16 @@
 import http from 'node:http';
 import { URL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
+import { AppConfig } from '../config.js';
 import { MatchStore } from '../db/store.js';
+import { isOriginAllowed } from '../middleware/security.js';
 import { PubSubBus } from '../pubsub/bus.js';
 import { BallRecord, PubSubEvent } from '../types.js';
 
 interface ClientSession {
   ws: WebSocket;
   matchId: string;
+  ip: string;
   isReplaying: boolean;
   lastSentSeq: number;
   queue: PubSubEvent[];
@@ -18,16 +21,23 @@ export function matchChannel(matchId: string): string {
   return `match:${matchId}`;
 }
 
+export interface WsHubOptions {
+  config?: AppConfig;
+  onViewerActivity?: (matchId: string) => void;
+}
+
 export class WsHub {
   private wss: WebSocketServer;
   private clientsByMatch = new Map<string, Set<ClientSession>>();
+  private connectionsByIp = new Map<string, number>();
   private unsubByMatch = new Map<string, () => Promise<void>>();
   private subPromises = new Map<string, Promise<void>>();
   private heartbeatTimer: NodeJS.Timeout;
 
   constructor(
     private readonly store: MatchStore,
-    private readonly pubsub: PubSubBus
+    private readonly pubsub: PubSubBus,
+    private readonly options: WsHubOptions = {}
   ) {
     this.wss = new WebSocketServer({ noServer: true });
 
@@ -48,6 +58,14 @@ export class WsHub {
     this.heartbeatTimer.unref();
   }
 
+  private extractIp(req: http.IncomingMessage): string {
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) {
+      return xff.split(',')[0].trim();
+    }
+    return req.socket.remoteAddress || 'unknown';
+  }
+
   attachToServer(server: http.Server): void {
     server.on('upgrade', (req, socket, head) => {
       const parsed = new URL(req.url || '/', 'http://localhost');
@@ -56,8 +74,26 @@ export class WsHub {
         return;
       }
 
+      if (
+        this.options.config &&
+        !isOriginAllowed(req.headers.origin, req.headers.host, this.options.config)
+      ) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      const ip = this.extractIp(req);
+      const maxPerIp = this.options.config?.wsMaxPerIp ?? 0;
+      const curCount = this.connectionsByIp.get(ip) ?? 0;
+      if (maxPerIp > 0 && curCount >= maxPerIp) {
+        socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
       this.wss.handleUpgrade(req, socket, head, (ws) => {
-        void this.handleConnection(ws, parsed);
+        void this.handleConnection(ws, parsed, ip);
       });
     });
   }
@@ -81,7 +117,7 @@ export class WsHub {
     await promise;
   }
 
-  private async handleConnection(ws: WebSocket, parsedUrl: URL): Promise<void> {
+  private async handleConnection(ws: WebSocket, parsedUrl: URL, ip: string): Promise<void> {
     const matchId = parsedUrl.searchParams.get('matchId')?.trim() || 'demo';
     const sinceRaw = parsedUrl.searchParams.get('since');
     const hasSince = sinceRaw !== null && sinceRaw !== '';
@@ -100,9 +136,13 @@ export class WsHub {
       return;
     }
 
+    this.connectionsByIp.set(ip, (this.connectionsByIp.get(ip) ?? 0) + 1);
+    this.options.onViewerActivity?.(matchId);
+
     const session: ClientSession = {
       ws,
       matchId,
+      ip,
       isReplaying: true,
       lastSentSeq: hasSince ? Math.floor(parsedSince as number) : match.lastSeq,
       queue: [],
@@ -132,6 +172,12 @@ export class WsHub {
     });
 
     ws.on('close', () => {
+      const prev = this.connectionsByIp.get(session.ip) ?? 0;
+      if (prev <= 1) {
+        this.connectionsByIp.delete(session.ip);
+      } else {
+        this.connectionsByIp.set(session.ip, prev - 1);
+      }
       const clients = this.clientsByMatch.get(matchId);
       if (clients) {
         clients.delete(session);

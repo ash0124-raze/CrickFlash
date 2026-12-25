@@ -1,26 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Bell,
-  BellOff,
-  LogIn,
-  LogOut,
-  Pause,
-  Play,
-  Radio,
-  RefreshCw,
-  RotateCcw,
-  Shield,
-  WifiOff,
-  Zap,
-} from 'lucide-react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import Lenis from 'lenis';
 import { api, loadOfflineSnapshot, saveOfflineSnapshot } from './api';
+import { AdminScorerPad } from './components/AdminScorerPad';
 import { AskMatchPanel } from './components/AskMatchPanel';
 import { AuthModal } from './components/AuthModal';
 import { CommentaryFeed } from './components/CommentaryFeed';
+import { CreateMatchModal } from './components/CreateMatchModal';
+import { CrickFlashLogo } from './components/CrickFlashLogo';
 import { FanChatPanel } from './components/FanChatPanel';
+import { HeroStage } from './components/HeroStage';
+import { LoadingCurtain } from './components/LoadingCurtain';
+import { MatchCraftSection } from './components/MatchCraftSection';
 import { PredictionsPanel } from './components/PredictionsPanel';
 import { ScorecardView } from './components/ScorecardView';
 import { ScoreboardHero } from './components/ScoreboardHero';
+import { SeasonEffect, SeasonalOverlay, ThemeMode } from './components/SeasonalOverlay';
+import { SolarIcon } from './components/SolarIcon';
 import {
   BallRecord,
   ChatMessageRecord,
@@ -32,11 +29,15 @@ import {
   PublicUser,
 } from './types';
 
+gsap.registerPlugin(ScrollTrigger);
+
 type MobileTab = 'commentary' | 'scorecard' | 'predict' | 'chat' | 'ask';
 type MainSubTab = 'commentary' | 'scorecard';
 type SideSubTab = 'predict' | 'chat' | 'ask';
 
 const AUTH_TOKEN_KEY = 'krikbuzz_auth_token';
+const THEME_KEY = 'krikbuzz_theme_v1';
+const SEASON_KEY = 'krikbuzz_season_v1';
 
 function mergeBalls(existing: BallRecord[], incoming: BallRecord[], cycle: number): BallRecord[] {
   const map = new Map<number, BallRecord>();
@@ -50,8 +51,23 @@ function mergeBalls(existing: BallRecord[], incoming: BallRecord[], cycle: numbe
 }
 
 export function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem(THEME_KEY);
+    return saved === 'light' ? 'light' : 'dark';
+  });
+  const [season, setSeason] = useState<SeasonEffect>(() => {
+    const saved = localStorage.getItem(SEASON_KEY);
+    if (saved === 'winter' || saved === 'fall' || saved === 'spring' || saved === 'off') {
+      return saved;
+    }
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return 'off';
+    }
+    return 'winter';
+  });
+
   const [matches, setMatches] = useState<MatchSummaryView[]>([]);
-  const [selectedMatchId, setSelectedMatchId] = useState<string>('demo');
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [match, setMatch] = useState<MatchDetailView | null>(null);
   const [balls, setBalls] = useState<BallRecord[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -59,6 +75,9 @@ export function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessageRecord[]>([]);
 
   const [loadingMatch, setLoadingMatch] = useState(true);
+  const [introVisible, setIntroVisible] = useState<boolean>(
+    () => !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  );
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const [usingCachedOffline, setUsingCachedOffline] = useState(false);
@@ -71,6 +90,9 @@ export function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(AUTH_TOKEN_KEY));
   const [user, setUser] = useState<PublicUser | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalError, setAuthModalError] = useState<string | null>(null);
+  const [createMatchOpen, setCreateMatchOpen] = useState(false);
+  const [scorerOpen, setScorerOpen] = useState(true);
 
   const [mobileTab, setMobileTab] = useState<MobileTab>('commentary');
   const [mainTab, setMainTab] = useState<MainSubTab>('commentary');
@@ -82,11 +104,92 @@ export function App() {
   const [alertsEnabled, setAlertsEnabled] = useState<boolean>(
     typeof Notification !== 'undefined' && Notification.permission === 'granted'
   );
-  const [adminBusy, setAdminBusy] = useState(false);
 
   const lastSeqRef = useRef<number>(0);
+  const userSelectedMatchRef = useRef<boolean>(false);
   const alertsEnabledRef = useRef<boolean>(alertsEnabled);
   alertsEnabledRef.current = alertsEnabled;
+  const lenisRef = useRef<Lenis | null>(null);
+
+  // Single smooth-scroll engine (Lenis) wired to GSAP ScrollTrigger; bypassed under reduced motion
+  useEffect(() => {
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
+    const lenis = new Lenis({
+      duration: 1.05,
+      smoothWheel: true,
+    });
+    lenisRef.current = lenis;
+
+    lenis.on('scroll', ScrollTrigger.update);
+    const onTick = (time: number) => {
+      lenis.raf(time * 1000);
+    };
+    gsap.ticker.add(onTick);
+    gsap.ticker.lagSmoothing(0);
+
+    document.fonts?.ready.then(() => {
+      ScrollTrigger.refresh();
+    });
+
+    return () => {
+      gsap.ticker.remove(onTick);
+      lenis.destroy();
+      lenisRef.current = null;
+    };
+  }, []);
+
+  const scrollToTarget = useCallback((selector: string) => {
+    const el = document.querySelector(selector) as HTMLElement | null;
+    if (!el) return;
+    if (lenisRef.current) {
+      lenisRef.current.scrollTo(el, { offset: -72 });
+      return;
+    }
+    el.scrollIntoView({ behavior: 'auto' });
+  }, []);
+
+  // Apply theme attribute & persist choices
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem(THEME_KEY, theme);
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem(SEASON_KEY, season);
+  }, [season]);
+
+  // Complete Google OAuth callback (?oauth_code=...) or display ?auth_error=...
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oauthCode = params.get('oauth_code');
+    const authError = params.get('auth_error');
+    if (!oauthCode && !authError) return;
+
+    window.history.replaceState({}, '', window.location.pathname);
+
+    if (authError) {
+      setAuthModalError(authError);
+      setAuthModalOpen(true);
+      return;
+    }
+
+    if (oauthCode) {
+      api
+        .exchangeGoogleCode(oauthCode)
+        .then((res) => {
+          localStorage.setItem(AUTH_TOKEN_KEY, res.token);
+          setToken(res.token);
+          setUser(res.user);
+          setAuthModalError(null);
+        })
+        .catch((err) => {
+          setAuthModalError(err instanceof Error ? err.message : 'Google sign-in failed.');
+          setAuthModalOpen(true);
+        });
+    }
+  }, []);
 
   // Hydrate auth session
   useEffect(() => {
@@ -157,7 +260,78 @@ export function App() {
     setAlertsEnabled(perm === 'granted');
   }
 
-  // Fetch initial match list & selected match snapshot (with offline fallback)
+  // Initial bootstrap: discover available matches so real CricketData matches take priority over demo
+  useEffect(() => {
+    let cancelled = false;
+    let followupTimer: number | null = null;
+
+    const pickPreferredId = (list: MatchSummaryView[]): string | null => {
+      const requested = new URLSearchParams(window.location.search).get('matchId');
+      if (requested && list.some((m) => m.id === requested)) return requested;
+      const liveReal = list.find((m) => m.id.startsWith('cd-') && m.status === 'live');
+      if (liveReal) return liveReal.id;
+      const liveLocal = list.find((m) => m.id.startsWith('local-') && m.status === 'live');
+      if (liveLocal) return liveLocal.id;
+      const anyLive = list.find((m) => m.status === 'live');
+      if (anyLive) return anyLive.id;
+      return list[0]?.id ?? null;
+    };
+
+    const bootstrapMatches = async () => {
+      try {
+        const listRes = await api.listMatches();
+        if (cancelled) return;
+        setMatches(listRes.matches);
+
+        const chosen = pickPreferredId(listRes.matches);
+        if (chosen) {
+          setSelectedMatchId((cur) => cur ?? chosen);
+        } else {
+          setLoadingMatch(false);
+          setLoadError('No live matches are currently active.');
+        }
+
+        // If CricketData is enabled and startup sync was still running, check once more shortly
+        if (
+          listRes.cricketDataEnabled &&
+          !listRes.liveFeedLastSyncAt &&
+          !listRes.matches.some((m) => m.id.startsWith('cd-'))
+        ) {
+          followupTimer = window.setTimeout(async () => {
+            try {
+              const secondRes = await api.listMatches();
+              if (cancelled) return;
+              setMatches(secondRes.matches);
+              if (!userSelectedMatchRef.current) {
+                const nextChosen = pickPreferredId(secondRes.matches);
+                if (nextChosen && nextChosen.startsWith('cd-')) {
+                  setSelectedMatchId(nextChosen);
+                }
+              }
+            } catch {
+              // ignore transient follow-up error
+            }
+          }, 1800);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        // Fallback to cached offline demo or offline check
+        setSelectedMatchId((cur) => cur ?? 'demo');
+        if (!navigator.onLine) {
+          setLoadError(err instanceof Error ? err.message : 'Offline');
+        }
+      }
+    };
+
+    void bootstrapMatches();
+
+    return () => {
+      cancelled = true;
+      if (followupTimer !== null) window.clearTimeout(followupTimer);
+    };
+  }, []);
+
+  // Fetch selected match snapshot (with offline fallback)
   const loadMatchData = useCallback(
     async (matchId: string) => {
       setLoadingMatch(true);
@@ -204,11 +378,13 @@ export function App() {
   );
 
   useEffect(() => {
+    if (!selectedMatchId) return;
     void loadMatchData(selectedMatchId);
   }, [selectedMatchId, loadMatchData]);
 
   // Refresh user predictions when logging in/out
   useEffect(() => {
+    if (!selectedMatchId) return;
     if (!token || isOffline) {
       if (!token) setPredictions([]);
       return;
@@ -221,6 +397,8 @@ export function App() {
 
   // Realtime WebSocket connection with automatic reconnect + seq catch-up replay
   useEffect(() => {
+    if (!selectedMatchId) return;
+    const activeMatchId = selectedMatchId;
     if (isOffline) {
       setWsStatus('offline');
       return;
@@ -238,7 +416,7 @@ export function App() {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const since = lastSeqRef.current;
       const wsUrl = `${proto}//${window.location.host}/ws?matchId=${encodeURIComponent(
-        selectedMatchId
+        activeMatchId
       )}&since=${since}`;
 
       ws = new WebSocket(wsUrl);
@@ -263,9 +441,8 @@ export function App() {
 
             if (nextMatch) {
               setMatch(nextMatch);
-              saveOfflineSnapshot(selectedMatchId, nextMatch);
+              saveOfflineSnapshot(activeMatchId, nextMatch);
             } else {
-              // Replayed ball without full match payload: refresh match view smoothly
               setMatch((prev) =>
                 prev && ball.cycle === prev.currentCycle
                   ? {
@@ -288,10 +465,9 @@ export function App() {
               void triggerWicketNotification(ball);
             }
 
-            // Refresh predictions when an over completes
             if (ball.isLegal && ball.legalBallsInnings % 6 === 0 && token) {
               api
-                .getMyPredictions(selectedMatchId, token)
+                .getMyPredictions(activeMatchId, token)
                 .then((r) => setPredictions(r.predictions))
                 .catch(() => undefined);
             }
@@ -314,7 +490,7 @@ export function App() {
             setLeaderboard(msg.leaderboard as LeaderboardEntry[]);
             if (token) {
               api
-                .getMyPredictions(selectedMatchId, token)
+                .getMyPredictions(activeMatchId, token)
                 .then((r) => setPredictions(r.predictions))
                 .catch(() => undefined);
             }
@@ -327,7 +503,7 @@ export function App() {
                 ...prev,
                 inningsSummaries: [...filtered, summary].sort((a, b) => a.innings - b.innings),
               };
-              saveOfflineSnapshot(selectedMatchId, updated);
+              saveOfflineSnapshot(activeMatchId, updated);
               return updated;
             });
           } else if (msg.type === 'cycle_reset' && msg.match) {
@@ -335,17 +511,16 @@ export function App() {
             setMatch(resetMatch);
             setBalls([]);
             setPredictions([]);
-            saveOfflineSnapshot(selectedMatchId, resetMatch);
+            saveOfflineSnapshot(activeMatchId, resetMatch);
           } else if (msg.type === 'sync') {
-            // Ensure full snapshot stays aligned after catch-up
             api
-              .getMatch(selectedMatchId)
+              .getMatch(activeMatchId)
               .then((res) => {
                 if (!disposed) {
                   setMatch(res.match);
                   setBalls((prev) => mergeBalls(prev, res.match.recentBalls, res.match.currentCycle));
                   lastSeqRef.current = Math.max(lastSeqRef.current, res.match.lastSeq);
-                  saveOfflineSnapshot(selectedMatchId, res.match);
+                  saveOfflineSnapshot(activeMatchId, res.match);
                 }
               })
               .catch(() => undefined);
@@ -390,33 +565,38 @@ export function App() {
     setPredictions([]);
   }
 
-  async function runAdminAction(body: Record<string, unknown>) {
-    if (!token || user?.role !== 'admin') return;
-    setAdminBusy(true);
-    try {
-      const res = await api.simulate(selectedMatchId, body, token);
-      if (res.match) {
-        setMatch(res.match);
-      }
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Admin action failed');
-    } finally {
-      setAdminBusy(false);
-    }
-  }
+  const handleIntroFinished = useCallback(() => setIntroVisible(false), []);
 
   return (
-    <div className="app-shell">
+    <div id="top" className="app-shell">
+      {introVisible && (
+        <LoadingCurtain ready={!loadingMatch} onFinished={handleIntroFinished} />
+      )}
+      <SeasonalOverlay season={season} theme={theme} />
+
       <header className="top-bar">
-        <div className="brand">
-          <span className="brand-mark">
-            <Zap size={16} />
-          </span>
-          <div>
-            <h1>Krikbuzz Live</h1>
-            <span className="brand-sub">Real-time Match Centre</span>
-          </div>
-        </div>
+        <CrickFlashLogo
+          size={36}
+          isLive={wsStatus === 'live'}
+          onClick={() => scrollToTarget('#top')}
+        />
+
+        <nav className="top-nav-links" aria-label="Quick navigation">
+          <button
+            type="button"
+            className="nav-link-btn"
+            onClick={() => scrollToTarget('#match-centre')}
+          >
+            Live centre
+          </button>
+          <button
+            type="button"
+            className="nav-link-btn"
+            onClick={() => scrollToTarget('#match-craft')}
+          >
+            How it works
+          </button>
+        </nav>
 
         <div className="top-controls">
           <label className="sr-only" htmlFor="match-select">
@@ -425,15 +605,27 @@ export function App() {
           <select
             id="match-select"
             className="match-select"
-            value={selectedMatchId}
-            onChange={(e) => setSelectedMatchId(e.target.value)}
+            value={selectedMatchId ?? matches[0]?.id ?? 'demo'}
+            onChange={(e) => {
+              userSelectedMatchRef.current = true;
+              setSelectedMatchId(e.target.value);
+            }}
           >
             {matches.length === 0 ? (
-              <option value="demo">IND vs AUS (Demo)</option>
+              <option value="demo">Loading matches...</option>
             ) : (
               matches.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.teamAShort} vs {m.teamBShort} {m.id === 'demo' ? '(Always Live)' : ''}
+                  {m.teamAShort} vs {m.teamBShort}{' '}
+                  {m.id.startsWith('cd-')
+                    ? m.status === 'live'
+                      ? '(LIVE)'
+                      : '(Result)'
+                    : m.id.startsWith('local-')
+                    ? '(Local)'
+                    : m.id === 'demo'
+                    ? '(Demo Live)'
+                    : '(Manual)'}
                 </option>
               ))
             )}
@@ -441,20 +633,49 @@ export function App() {
 
           <span
             className={`conn-pill ${wsStatus}`}
-            title="WebSocket connection status"
+            title="Live stream status"
             aria-live="polite"
           >
-            <Radio size={13} />
+            <SolarIcon name="bolt-linear" size={13} />
             <span>
               {wsStatus === 'live'
-                ? 'LIVE'
+                ? 'Live'
                 : wsStatus === 'reconnecting'
-                ? 'SYNCING'
+                ? 'Syncing'
                 : wsStatus === 'offline'
-                ? 'OFFLINE'
-                : 'CONNECTING'}
+                ? 'Offline'
+                : 'Connecting'}
             </span>
           </span>
+
+          <button
+            type="button"
+            className="icon-pill"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+            title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
+          >
+            <SolarIcon name={theme === 'dark' ? 'sun-2-linear' : 'moon-linear'} size={14} />
+            <span className="hide-xs">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
+
+          <div className="season-select-wrap" title="Seasonal atmosphere effect">
+            <SolarIcon name="snowflake-linear" size={13} className="season-icon" />
+            <label className="sr-only" htmlFor="season-select">
+              Seasonal overlay effect
+            </label>
+            <select
+              id="season-select"
+              className="season-select"
+              value={season}
+              onChange={(e) => setSeason(e.target.value as SeasonEffect)}
+            >
+              <option value="winter">Winter snow</option>
+              <option value="fall">Fall maple</option>
+              <option value="spring">Spring blossom</option>
+              <option value="off">Effects off</option>
+            </select>
+          </div>
 
           {typeof Notification !== 'undefined' && (
             <button
@@ -468,15 +689,47 @@ export function App() {
               }
               aria-pressed={alertsEnabled}
             >
-              {alertsEnabled ? <Bell size={14} /> : <BellOff size={14} />}
-              <span className="hide-xs">{alertsEnabled ? 'Wicket Alerts On' : 'Wicket Alerts'}</span>
+              <SolarIcon name={alertsEnabled ? 'bell-linear' : 'bell-off-linear'} size={14} />
+              <span className="hide-xs">{alertsEnabled ? 'Alerts on' : 'Alerts'}</span>
             </button>
+          )}
+
+          {user?.role === 'admin' && (
+            <>
+              <button
+                type="button"
+                className="icon-pill"
+                onClick={() => setCreateMatchOpen(true)}
+                title="Create a local match with custom team names"
+              >
+                <span>+ New Match</span>
+              </button>
+              <button
+                type="button"
+                className={`icon-pill ${scorerOpen ? 'active' : ''}`}
+                onClick={() => setScorerOpen((v) => !v)}
+                aria-expanded={scorerOpen}
+                title="Toggle Official Scorer Console"
+              >
+                <SolarIcon name="stars-linear" size={13} />
+                <span className="hide-xs">Scorer</span>
+              </button>
+            </>
           )}
 
           {user ? (
             <div className="user-pill">
               <span className="user-name">
-                {user.role === 'admin' && <Shield size={13} />}
+                {user.avatarUrl && (
+                  <img
+                    src={user.avatarUrl}
+                    alt=""
+                    width={20}
+                    height={20}
+                    referrerPolicy="no-referrer"
+                    className="user-avatar"
+                  />
+                )}
                 {user.name}
               </span>
               <button
@@ -486,7 +739,7 @@ export function App() {
                 aria-label="Log out"
                 title="Log out"
               >
-                <LogOut size={15} />
+                <SolarIcon name="logout-2-linear" size={15} />
               </button>
             </div>
           ) : (
@@ -495,7 +748,7 @@ export function App() {
               className="btn-primary btn-sm"
               onClick={() => setAuthModalOpen(true)}
             >
-              <LogIn size={14} /> Sign In
+              <SolarIcon name="login-2-linear" size={14} /> Sign in
             </button>
           )}
         </div>
@@ -503,99 +756,90 @@ export function App() {
 
       {(isOffline || usingCachedOffline) && (
         <div className="offline-bar" role="status">
-          <WifiOff size={15} />
+          <SolarIcon name="wi-fi-cross-linear" size={15} />
           <span>
-            Offline PWA Mode — Showing last cached scorecard (Seq #{match?.lastSeq ?? 0}). Live
-            updates will catch up automatically when back online.
+            Offline mode — showing cached scorecard (Ball #{match?.lastSeq ?? 0}). Live updates
+            resume automatically once reconnected.
           </span>
         </div>
       )}
 
-      {user?.role === 'admin' && match && (
-        <div className="admin-bar" role="region" aria-label="Admin simulator controls">
-          <span className="admin-label">
-            <Shield size={14} /> Admin Simulator
-          </span>
-          <div className="admin-btns">
-            <button
-              type="button"
-              className="btn-secondary btn-xs"
-              disabled={adminBusy || isOffline}
-              onClick={() => void runAdminAction({ count: 1 })}
-            >
-              +1 Ball
-            </button>
-            <button
-              type="button"
-              className="btn-secondary btn-xs"
-              disabled={adminBusy || isOffline}
-              onClick={() => void runAdminAction({ action: 'over' })}
-            >
-              +Finish Over
-            </button>
-            <button
-              type="button"
-              className="btn-secondary btn-xs"
-              disabled={adminBusy || isOffline}
-              onClick={() => void runAdminAction({ isWicket: true, wicketType: 'caught' })}
-            >
-              Wicket
-            </button>
-            <button
-              type="button"
-              className="btn-secondary btn-xs"
-              disabled={adminBusy || isOffline}
-              onClick={() => void runAdminAction({ runsOffBat: 6 })}
-            >
-              Six
-            </button>
-            <button
-              type="button"
-              className="btn-secondary btn-xs"
-              disabled={adminBusy || isOffline}
-              onClick={() => void runAdminAction({ extraType: 'wide', extras: 1 })}
-            >
-              Wide
-            </button>
-            <button
-              type="button"
-              className="btn-secondary btn-xs"
-              disabled={adminBusy || isOffline}
-              onClick={() =>
-                void runAdminAction({ action: match.autoSimulate ? 'pause' : 'resume' })
+      <HeroStage
+        match={match}
+        introReady={!introVisible}
+        onJumpToCentre={() => scrollToTarget('#match-centre')}
+        onJumpToAsk={() => {
+          setSideTab('ask');
+          setMobileTab('ask');
+          scrollToTarget('#match-centre');
+        }}
+      />
+
+      <main id="match-centre" className="main-container">
+        {user?.role === 'admin' && token && match && scorerOpen && (
+          <AdminScorerPad
+            match={match}
+            token={token}
+            isOffline={isOffline}
+            onMatchUpdated={(updated, newBalls) => {
+              setMatch(updated);
+              if (newBalls && newBalls.length > 0) {
+                setBalls((prev) => mergeBalls(prev, newBalls, updated.currentCycle));
               }
-            >
-              {match.autoSimulate ? <Pause size={12} /> : <Play size={12} />}
-              {match.autoSimulate ? 'Pause Auto' : 'Resume Auto'}
-            </button>
-            <button
-              type="button"
-              className="btn-secondary btn-xs"
-              disabled={adminBusy || isOffline}
-              onClick={() => void runAdminAction({ action: 'reset' })}
-            >
-              <RotateCcw size={12} /> New Cycle
-            </button>
-          </div>
-        </div>
-      )}
+              lastSeqRef.current = Math.max(lastSeqRef.current, updated.lastSeq);
+              saveOfflineSnapshot(updated.id, updated);
+            }}
+            onSyncedExternalMatches={async () => {
+              const list = await api.listMatches();
+              setMatches(list.matches);
+              const firstReal =
+                list.matches.find((m) => m.id.startsWith('cd-') && m.status === 'live') ??
+                list.matches.find((m) => m.id.startsWith('cd-'));
+              if (firstReal && !selectedMatchId?.startsWith('cd-')) {
+                userSelectedMatchRef.current = false;
+                setSelectedMatchId(firstReal.id);
+              }
+            }}
+            onOpenCreateMatch={() => setCreateMatchOpen(true)}
+          />
+        )}
 
-      <main className="main-container">
         {loadError && !match ? (
           <div className="panel error-panel" role="alert">
             <p>{loadError}</p>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => void loadMatchData(selectedMatchId)}
-            >
-              <RefreshCw size={15} /> Retry
-            </button>
+            <div className="pad-row">
+              {selectedMatchId && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => void loadMatchData(selectedMatchId)}
+                >
+                  <SolarIcon name="restart-linear" size={15} /> Retry
+                </button>
+              )}
+              {user?.role === 'admin' && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setCreateMatchOpen(true)}
+                >
+                  + Create Local Match
+                </button>
+              )}
+            </div>
           </div>
         ) : !match ? (
-          <div className="panel panel-body">
-            <div className="skeleton-line" />
-            <div className="skeleton-line short" />
+          <div className="panel panel-body cf-inline-loader" role="status" aria-live="polite">
+            <div className="cf-inline-spinner">
+              <div className="cf-loader-arc inner" aria-hidden="true" />
+              <img
+                src="/assets/crickflash-logo.png"
+                alt="Loading match"
+                width={42}
+                height={42}
+              />
+            </div>
+            <p className="muted-sm">Syncing live scoreboard...</p>
           </div>
         ) : (
           <>
@@ -605,7 +849,7 @@ export function App() {
             <nav className="mobile-tabs" role="tablist" aria-label="Match sections">
               {(
                 [
-                  ['commentary', 'Live Feed'],
+                  ['commentary', 'Live feed'],
                   ['scorecard', 'Scorecard'],
                   ['predict', 'Predict'],
                   ['chat', 'Chat'],
@@ -630,7 +874,7 @@ export function App() {
               {mobileTab === 'commentary' && (
                 <section className="panel">
                   <div className="panel-header">
-                    <h2>Ball-by-Ball Commentary</h2>
+                    <h2>Ball-by-ball commentary</h2>
                     <span className="muted-xs tabular">{balls.length} balls</span>
                   </div>
                   <CommentaryFeed balls={balls} loading={loadingMatch} />
@@ -691,7 +935,7 @@ export function App() {
                       className={mainTab === 'commentary' ? 'active' : ''}
                       onClick={() => setMainTab('commentary')}
                     >
-                      Ball-by-Ball
+                      Ball-by-ball
                     </button>
                     <button
                       type="button"
@@ -700,11 +944,11 @@ export function App() {
                       className={mainTab === 'scorecard' ? 'active' : ''}
                       onClick={() => setMainTab('scorecard')}
                     >
-                      Full Scorecard
+                      Full scorecard
                     </button>
                   </div>
                   <span className="muted-xs tabular">
-                    {match.overs} ov · {balls.length} balls cached
+                    {match.overs} ov, {balls.length} deliveries shown
                   </span>
                 </div>
 
@@ -734,7 +978,7 @@ export function App() {
                       className={sideTab === 'chat' ? 'active' : ''}
                       onClick={() => setSideTab('chat')}
                     >
-                      Fan Chat
+                      Fan chat
                     </button>
                     <button
                       type="button"
@@ -743,7 +987,7 @@ export function App() {
                       className={sideTab === 'ask' ? 'active' : ''}
                       onClick={() => setSideTab('ask')}
                     >
-                      Ask Match
+                      Ask match
                     </button>
                   </div>
                 </div>
@@ -782,13 +1026,81 @@ export function App() {
             </div>
           </>
         )}
+
+        <MatchCraftSection />
       </main>
+
+      <footer className="site-footer">
+        <div className="footer-inner">
+          <div className="footer-brand">
+            <div className="footer-brand-row">
+              <CrickFlashLogo size={26} isLive={false} showWordmark={false} />
+              <strong>CrickFlash</strong>
+            </div>
+            <span>Real-time cricket telemetry, offline scorecard cache, and verified match Q&A.</span>
+          </div>
+
+          <div className="footer-links">
+            <button
+              type="button"
+              className="nav-link-btn"
+              onClick={() => scrollToTarget('#top')}
+            >
+              Back to top
+            </button>
+            <button
+              type="button"
+              className="nav-link-btn"
+              onClick={() => scrollToTarget('#match-centre')}
+            >
+              Live scoreboard
+            </button>
+            <button
+              type="button"
+              className="nav-link-btn"
+              onClick={() => {
+                setSideTab('ask');
+                setMobileTab('ask');
+                scrollToTarget('#match-centre');
+              }}
+            >
+              Ask AI
+            </button>
+          </div>
+        </div>
+      </footer>
 
       <AuthModal
         open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
+        initialError={authModalError}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setAuthModalError(null);
+        }}
         onAuthenticated={handleAuthenticated}
       />
+
+      {user?.role === 'admin' && token && (
+        <CreateMatchModal
+          open={createMatchOpen}
+          token={token}
+          onClose={() => setCreateMatchOpen(false)}
+          onCreated={(created) => {
+            userSelectedMatchRef.current = true;
+            setScorerOpen(true);
+            setLoadError(null);
+            lastSeqRef.current = created.lastSeq;
+            setMatch(created);
+            setBalls(created.recentBalls);
+            setSelectedMatchId(created.id);
+            void api
+              .listMatches()
+              .then((res) => setMatches(res.matches))
+              .catch(() => undefined);
+            scrollToTarget('#match-centre');
+          }}
+        />
+      )}
     </div>
   );
 }

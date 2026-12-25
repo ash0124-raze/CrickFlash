@@ -175,8 +175,18 @@ export class AiService {
 
     const deterministic = this.buildVariedCommentary(ball);
 
-    if (!this.hasExternalLlm()) {
+    if (!this.hasExternalLlm() || this.config.geminiCommentaryMode === 'off') {
       return deterministic;
+    }
+
+    if (this.config.geminiCommentaryMode === 'highlights') {
+      const isHighlight =
+        ball.isWicket ||
+        ball.runsOffBat >= 4 ||
+        (ball.isLegal && ball.legalBallsInnings % 6 === 0);
+      if (!isHighlight) {
+        return deterministic;
+      }
     }
 
     const llmLine = await this.callLlmText(
@@ -313,7 +323,7 @@ export class AiService {
     if (this.hasExternalLlm()) {
       const llmReply = await this.callLlmText(
         [
-          'You are "Ask the match" on Krikbuzz Live.',
+          'You are "Ask the match" on CrickFlash.',
           'STRICT GROUNDING RULES:',
           '1. Answer ONLY using facts and numbers explicitly present in MATCH_DATA.',
           '2. NEVER invent, estimate, extrapolate, or recall external statistics, career totals, weather, or predictions.',

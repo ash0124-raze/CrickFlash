@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm --prefix server ci && npm --prefix client ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PAUSE_SIMULATOR_WHEN_IDLE
+        value: "true"
+      - key: ENABLE_SIMULATOR
+        value: "true"
+      - key: SHOW_DEMO_MATCH
+        value: "true"
+      - key: SIMULATOR_INTERVAL_MS
+        value: "2500"
+      - key: GEMINI_COMMENTARY_MODE
+        value: highlights
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: CRICKETDATA_POLL_INTERVAL_MS
+        value: "120000"
+      - key: WS_MAX_PER_IP
+        value: "25"
+      # Set these in Render Dashboard -> Environment:
+      - key: DATABASE_URL
+        sync: false # Neon PostgreSQL connection string (?sslmode=require)
+      - key: CORS_ORIGIN
+        sync: false # e.g. https://krikbuzz-live.onrender.com
+      - key: GEMINI_API_KEY
+        sync: false # Google AI Studio free API key
+      - key: CRICKETDATA_API_KEY
+        sync: false # CricketData.org free API key (100 reqs/day)
+      - key: GOOGLE_CLIENT_ID
+        sync: false # Optional Google OAuth 2.0 Client ID
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false # Optional Google OAuth 2.0 Client Secret
+      - key: ADMIN_EMAIL
+        sync: false # Your admin email
+      - key: ADMIN_PASSWORD
+        sync: false # Your strong admin password

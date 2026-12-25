@@ -1,4 +1,4 @@
-import { Sparkles } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { BallRecord } from '../types';
 
 interface CommentaryFeedProps {
@@ -16,6 +16,22 @@ function outcomeBadge(ball: BallRecord): { label: string; cls: string } {
 }
 
 export function CommentaryFeed({ balls, loading }: CommentaryFeedProps) {
+  const seenKeysRef = useRef<Set<string>>(new Set());
+  const activeMatchIdRef = useRef<string | null>(null);
+  const animatedOnceRef = useRef<Set<string>>(new Set());
+
+  const currentMatchId = balls[0]?.matchId ?? null;
+  if (currentMatchId !== activeMatchIdRef.current) {
+    activeMatchIdRef.current = currentMatchId;
+    seenKeysRef.current = new Set(balls.map((b) => `${b.matchId}:${b.cycle}:${b.seq}`));
+    animatedOnceRef.current = new Set();
+  }
+
+  useEffect(() => {
+    for (const b of balls) {
+      seenKeysRef.current.add(`${b.matchId}:${b.cycle}:${b.seq}`);
+    }
+  }, [balls]);
   if (loading) {
     return (
       <div className="panel-body">
@@ -29,7 +45,7 @@ export function CommentaryFeed({ balls, loading }: CommentaryFeedProps) {
   if (balls.length === 0) {
     return (
       <div className="empty-state">
-        <p>No deliveries bowled in this cycle yet. Live balls will stream here automatically.</p>
+        <p>No deliveries bowled yet. Live commentary appears here as soon as play starts.</p>
       </div>
     );
   }
@@ -39,17 +55,20 @@ export function CommentaryFeed({ balls, loading }: CommentaryFeedProps) {
       {balls.map((ball) => {
         const badge = outcomeBadge(ball);
         const endOfOver = ball.isLegal && ball.legalBallsInnings % 6 === 0;
+        const ballKey = `${ball.matchId}:${ball.cycle}:${ball.seq}`;
+        const isLiveNew = !seenKeysRef.current.has(ballKey);
+        if (isLiveNew) animatedOnceRef.current.add(ballKey);
+        const showEnter = isLiveNew || animatedOnceRef.current.has(ballKey);
         return (
           <article
             key={`${ball.cycle}-${ball.seq}`}
-            className={`ball-card ${ball.isWicket ? 'ball-wicket' : ''} ${
-              ball.runsOffBat >= 4 ? 'ball-boundary' : ''
-            }`}
+            className={`ball-row ${showEnter ? 'ball-row-enter' : ''} ${
+              ball.isWicket ? 'ball-wicket' : ''
+            } ${ball.runsOffBat >= 4 ? 'ball-boundary' : ''}`}
           >
             <div className="ball-left">
               <span className="over-num tabular">{ball.overs}</span>
               <span className={`outcome-badge ${badge.cls} tabular`}>{badge.label}</span>
-              <span className="seq-mini tabular">#{ball.seq}</span>
             </div>
 
             <div className="ball-content">
@@ -66,14 +85,16 @@ export function CommentaryFeed({ balls, loading }: CommentaryFeedProps) {
                 <p className="ball-comm">{ball.commentary}</p>
               ) : (
                 <p className="ball-comm pending-comm">
-                  <Sparkles size={12} /> AI commentary syncing... ({ball.shot})
+                  {ball.shot} — writing commentary...
                 </p>
               )}
 
               {endOfOver && (
                 <div className="over-divider tabular">
-                  End of Over {ball.over} · {ball.teamRuns}/{ball.teamWickets} (RR{' '}
-                  {ball.runRate.toFixed(2)})
+                  <span>End of over {ball.over}</span>
+                  <span>
+                    {ball.teamRuns}/{ball.teamWickets}, RR {ball.runRate.toFixed(2)}
+                  </span>
                 </div>
               )}
             </div>

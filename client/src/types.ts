@@ -7,6 +7,8 @@ export interface PublicUser {
   email: string;
   name: string;
   role: Role;
+  authProvider?: 'local' | 'google';
+  avatarUrl?: string | null;
 }
 
 export interface BallRecord {

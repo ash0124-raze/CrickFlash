@@ -1,6 +1,4 @@
 import { AppConfig } from '../config.js';
-import { PostgresMatchStore } from '../db/postgresStore.js';
-import { SqliteMatchStore } from '../db/sqliteStore.js';
 import { MatchStore } from '../db/store.js';
 import { hashPassword } from '../services/authService.js';
 import { NewBallInput } from '../types.js';
@@ -145,29 +143,33 @@ export function formatDeterministicCommentarySeed(ball: {
 }
 
 export async function seedDatabase(store: MatchStore, config: AppConfig): Promise<void> {
-  // Seed admin user
-  const existingAdmin = await store.findUserByEmail(config.adminEmail);
-  if (!existingAdmin) {
-    await store.createUser({
-      email: config.adminEmail,
-      name: 'Match Referee (Admin)',
-      passwordHash: hashPassword(config.adminPassword),
-      role: 'admin',
-    });
+  // Seed admin user only when explicitly configured (in prod) or dev defaults
+  if (config.adminEmail && config.adminPassword) {
+    const existingAdmin = await store.findUserByEmail(config.adminEmail);
+    if (!existingAdmin) {
+      await store.createUser({
+        email: config.adminEmail,
+        name: 'Match Referee (Admin)',
+        passwordHash: hashPassword(config.adminPassword),
+        role: 'admin',
+      });
+    }
   }
 
-  // Seed default demo fan user
-  const existingFan = await store.findUserByEmail(config.fanEmail);
-  if (!existingFan) {
-    await store.createUser({
-      email: config.fanEmail,
-      name: 'Cricket Fan',
-      passwordHash: hashPassword(config.fanPassword),
-      role: 'fan',
-    });
+  // Never seed default demo fan account in production
+  if (!config.isProd && config.fanEmail && config.fanPassword) {
+    const existingFan = await store.findUserByEmail(config.fanEmail);
+    if (!existingFan) {
+      await store.createUser({
+        email: config.fanEmail,
+        name: 'Cricket Fan',
+        passwordHash: hashPassword(config.fanPassword),
+        role: 'fan',
+      });
+    }
   }
 
-  const demoCreated = await (store as SqliteMatchStore | PostgresMatchStore).ensureMatchExists({
+  const demoCreated = await store.ensureMatchExists({
     id: 'demo',
     title: 'India Blues vs Australia Golds',
     teamA: 'India Blues',
@@ -198,7 +200,7 @@ export async function seedDatabase(store: MatchStore, config: AppConfig): Promis
   }
 
   // Second match for manual / admin-controlled stepping & deterministic contract testing
-  await (store as SqliteMatchStore | PostgresMatchStore).ensureMatchExists({
+  await store.ensureMatchExists({
     id: 'ipl-classic',
     title: 'Mumbai Titans vs Chennai Kings',
     teamA: 'Mumbai Titans',

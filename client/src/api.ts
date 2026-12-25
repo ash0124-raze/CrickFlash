@@ -88,8 +88,23 @@ export const api = {
     return request<{ user: PublicUser }>('/api/auth/me', {}, token);
   },
 
+  getAuthProviders() {
+    return request<{ google: boolean; googleToken: boolean }>('/api/auth/providers');
+  },
+
+  exchangeGoogleCode(code: string) {
+    return request<{ token: string; user: PublicUser }>('/api/auth/google/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+  },
+
   listMatches() {
-    return request<{ matches: MatchSummaryView[] }>('/api/matches');
+    return request<{
+      matches: MatchSummaryView[];
+      cricketDataEnabled?: boolean;
+      liveFeedLastSyncAt?: string | null;
+    }>('/api/matches');
   },
 
   getMatch(matchId: string) {
@@ -165,6 +180,42 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify(body),
+      },
+      token
+    );
+  },
+
+  syncLiveFeed(token: string) {
+    return request<{ synced: number; hitsToday: number; hitsLimit: number }>(
+      '/api/matches/live-feed/sync',
+      { method: 'POST', body: JSON.stringify({}) },
+      token
+    );
+  },
+
+  createMatch(
+    payload: {
+      teamA: string;
+      teamB: string;
+      teamAShort?: string;
+      teamBShort?: string;
+      title?: string;
+      venue?: string;
+      oversLimit: number;
+      battingFirst: 'teamA' | 'teamB';
+      autoSimulate: boolean;
+      teamABatters?: string;
+      teamABowlers?: string;
+      teamBBatters?: string;
+      teamBBowlers?: string;
+    },
+    token: string
+  ) {
+    return request<{ match: MatchDetailView }>(
+      '/api/matches',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
       },
       token
     );

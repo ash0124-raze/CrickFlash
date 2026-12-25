@@ -11,6 +11,8 @@ import {
 import {
   BallRecord,
   ChatMessageRecord,
+  CustomTeamRosters,
+  ExternalScoreData,
   InningsSummaryRecord,
   LeaderboardEntry,
   MatchDetailView,
@@ -36,9 +38,30 @@ function rowToUser(raw: Record<string, unknown>): User {
     email: String(raw.email),
     name: String(raw.name),
     role: raw.role as Role,
+    authProvider: (raw.auth_provider as User['authProvider']) || 'local',
+    googleId: raw.google_id ? String(raw.google_id) : null,
+    avatarUrl: raw.avatar_url ? String(raw.avatar_url) : null,
     passwordHash: String(raw.password_hash),
     createdAt: new Date(String(raw.created_at)).toISOString(),
   };
+}
+
+function parseExternalScore(raw: unknown): ExternalScoreData | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    return JSON.parse(raw) as ExternalScoreData;
+  } catch {
+    return null;
+  }
+}
+
+function parseCustomRosters(raw: unknown): CustomTeamRosters | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    return JSON.parse(raw) as CustomTeamRosters;
+  } catch {
+    return null;
+  }
 }
 
 function rowToMatch(raw: Record<string, unknown>): MatchRecord {
@@ -63,6 +86,8 @@ function rowToMatch(raw: Record<string, unknown>): MatchRecord {
     loopForever: Boolean(raw.loop_forever),
     winner: raw.winner ? String(raw.winner) : null,
     resultText: raw.result_text ? String(raw.result_text) : null,
+    externalScore: parseExternalScore(raw.external_score_json),
+    customRosters: parseCustomRosters(raw.custom_rosters_json),
     updatedAt: new Date(String(raw.updated_at)).toISOString(),
   };
 }
@@ -133,8 +158,16 @@ export class PostgresMatchStore implements MatchStore {
         name TEXT NOT NULL,
         password_hash TEXT NOT NULL,
         role TEXT NOT NULL CHECK(role IN ('fan', 'admin')) DEFAULT 'fan',
+        auth_provider TEXT NOT NULL DEFAULT 'local',
+        google_id TEXT,
+        avatar_url TEXT,
         created_at TIMESTAMPTZ NOT NULL
       );
+
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'local';
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL;
 
       CREATE TABLE IF NOT EXISTS matches (
         id TEXT PRIMARY KEY,
@@ -157,8 +190,13 @@ export class PostgresMatchStore implements MatchStore {
         loop_forever BOOLEAN NOT NULL DEFAULT FALSE,
         winner TEXT,
         result_text TEXT,
+        external_score_json TEXT,
+        custom_rosters_json TEXT,
         updated_at TIMESTAMPTZ NOT NULL
       );
+
+      ALTER TABLE matches ADD COLUMN IF NOT EXISTS external_score_json TEXT;
+      ALTER TABLE matches ADD COLUMN IF NOT EXISTS custom_rosters_json TEXT;
 
       CREATE TABLE IF NOT EXISTS balls (
         id TEXT PRIMARY KEY,
@@ -293,6 +331,56 @@ export class PostgresMatchStore implements MatchStore {
     return res.rows[0] ? rowToUser(res.rows[0]) : null;
   }
 
+  async findUserByGoogleId(googleId: string): Promise<User | null> {
+    const res = await this.pool.query('SELECT * FROM users WHERE google_id = $1', [googleId]);
+    return res.rows[0] ? rowToUser(res.rows[0]) : null;
+  }
+
+  async upsertGoogleUser(input: {
+    googleId: string;
+    email: string;
+    name: string;
+    avatarUrl?: string | null;
+  }): Promise<User> {
+    return this.withTx(async (client) => {
+      const email = input.email.trim().toLowerCase();
+      const name = input.name.trim() || email.split('@')[0];
+      const avatarUrl = input.avatarUrl || null;
+
+      const byGoogle = await client.query('SELECT * FROM users WHERE google_id = $1 FOR UPDATE', [
+        input.googleId,
+      ]);
+      if (byGoogle.rows[0]) {
+        const upd = await client.query(
+          'UPDATE users SET name = $1, avatar_url = $2 WHERE id = $3 RETURNING *',
+          [name, avatarUrl, byGoogle.rows[0].id]
+        );
+        return rowToUser(upd.rows[0]);
+      }
+
+      const byEmail = await client.query('SELECT * FROM users WHERE email = $1 FOR UPDATE', [
+        email,
+      ]);
+      if (byEmail.rows[0]) {
+        const upd = await client.query(
+          'UPDATE users SET google_id = $1, avatar_url = COALESCE(avatar_url, $2) WHERE id = $3 RETURNING *',
+          [input.googleId, avatarUrl, byEmail.rows[0].id]
+        );
+        return rowToUser(upd.rows[0]);
+      }
+
+      const id = crypto.randomUUID();
+      const now = new Date().toISOString();
+      const ins = await client.query(
+        `INSERT INTO users (id, email, name, password_hash, role, auth_provider, google_id, avatar_url, created_at)
+         VALUES ($1, $2, $3, 'google-oauth', 'fan', 'google', $4, $5, $6)
+         RETURNING *`,
+        [id, email, name, input.googleId, avatarUrl, now]
+      );
+      return rowToUser(ins.rows[0]);
+    });
+  }
+
   async findUserById(id: string): Promise<User | null> {
     const res = await this.pool.query('SELECT * FROM users WHERE id = $1', [id]);
     return res.rows[0] ? rowToUser(res.rows[0]) : null;
@@ -334,9 +422,116 @@ export class PostgresMatchStore implements MatchStore {
     return (res.rowCount ?? 0) > 0;
   }
 
+  async createMatch(
+    match: Omit<MatchRecord, 'updatedAt' | 'lastSeq' | 'currentCycle'>
+  ): Promise<MatchDetailView> {
+    const now = new Date().toISOString();
+    const customRostersJson = match.customRosters ? JSON.stringify(match.customRosters) : null;
+    try {
+      await this.pool.query(
+        `INSERT INTO matches (
+          id, title, team_a, team_b, team_a_short, team_b_short, venue, overs_limit,
+          status, current_cycle, current_innings, last_seq, batting_team, bowling_team,
+          innings1_team, innings2_team, auto_simulate, loop_forever, winner, result_text,
+          custom_rosters_json, updated_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,$10,0,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+        [
+          match.id,
+          match.title,
+          match.teamA,
+          match.teamB,
+          match.teamAShort,
+          match.teamBShort,
+          match.venue,
+          match.oversLimit,
+          match.status,
+          match.currentInnings,
+          match.battingTeam,
+          match.bowlingTeam,
+          match.innings1Team,
+          match.innings2Team,
+          match.autoSimulate,
+          match.loopForever,
+          match.winner,
+          match.resultText,
+          customRostersJson,
+          now,
+        ]
+      );
+    } catch (err: unknown) {
+      if ((err as { code?: string })?.code === '23505') {
+        throw new ConflictError('A match with this ID already exists');
+      }
+      throw err;
+    }
+    return (await this.getMatchDetail(match.id))!;
+  }
+
+  async upsertExternalMatch(
+    match: Omit<MatchRecord, 'updatedAt' | 'lastSeq' | 'currentCycle'>
+  ): Promise<MatchRecord> {
+    const now = new Date().toISOString();
+    const externalScoreJson = match.externalScore ? JSON.stringify(match.externalScore) : null;
+    const res = await this.pool.query(
+      `INSERT INTO matches (
+        id, title, team_a, team_b, team_a_short, team_b_short, venue, overs_limit,
+        status, current_cycle, current_innings, last_seq, batting_team, bowling_team,
+        innings1_team, innings2_team, auto_simulate, loop_forever, winner, result_text,
+        external_score_json, updated_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,$10,0,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+      ON CONFLICT (id) DO UPDATE SET
+        title = EXCLUDED.title,
+        venue = EXCLUDED.venue,
+        overs_limit = EXCLUDED.overs_limit,
+        status = EXCLUDED.status,
+        current_innings = EXCLUDED.current_innings,
+        batting_team = EXCLUDED.batting_team,
+        bowling_team = EXCLUDED.bowling_team,
+        innings1_team = EXCLUDED.innings1_team,
+        innings2_team = EXCLUDED.innings2_team,
+        winner = EXCLUDED.winner,
+        result_text = EXCLUDED.result_text,
+        external_score_json = EXCLUDED.external_score_json,
+        updated_at = EXCLUDED.updated_at
+      RETURNING *`,
+      [
+        match.id,
+        match.title,
+        match.teamA,
+        match.teamB,
+        match.teamAShort,
+        match.teamBShort,
+        match.venue,
+        match.oversLimit,
+        match.status,
+        match.currentInnings,
+        match.battingTeam,
+        match.bowlingTeam,
+        match.innings1Team,
+        match.innings2Team,
+        match.autoSimulate,
+        match.loopForever,
+        match.winner,
+        match.resultText,
+        externalScoreJson,
+        now,
+      ]
+    );
+    return rowToMatch(res.rows[0]);
+  }
+
   async listMatches(): Promise<MatchDetailView[]> {
     const res = await this.pool.query(
-      "SELECT * FROM matches ORDER BY CASE WHEN id = 'demo' THEN 0 ELSE 1 END, id ASC"
+      `SELECT * FROM matches ORDER BY
+       CASE
+         WHEN id LIKE 'cd-%' AND status = 'live' THEN 0
+         WHEN id LIKE 'local-%' AND status = 'live' THEN 1
+         WHEN id = 'demo' THEN 2
+         WHEN id LIKE 'cd-%' THEN 3
+         ELSE 4
+       END,
+       updated_at DESC,
+       id ASC`
     );
     const results: MatchDetailView[] = [];
     for (const row of res.rows) {
@@ -391,11 +586,11 @@ export class PostgresMatchStore implements MatchStore {
       let cycleResetTo: number | null = null;
       let cycleBalls = await this.getCycleBalls(matchId, match.currentCycle, client);
       const preView = buildMatchDetailView(match, cycleBalls);
-      const matchEndedPreviously =
+      let stillEnded =
         match.status === 'completed' ||
         (match.currentInnings === 2 && preView.innings2?.completed === true);
 
-      if (matchEndedPreviously) {
+      if (stillEnded && !match.externalScore) {
         if (!match.loopForever) {
           throw new ConflictError('Match has already completed');
         }
@@ -430,17 +625,23 @@ export class PostgresMatchStore implements MatchStore {
         };
         cycleBalls = [];
         cycleResetTo = nextCycle;
+        stillEnded = false;
       }
 
       const inn1Balls = cycleBalls.filter((b) => b.innings === 1);
       const inn2Balls = cycleBalls.filter((b) => b.innings === 2);
+      const inn1Short = match.innings1Team === match.teamB ? match.teamBShort : match.teamAShort;
+      const inn2Short = match.innings2Team === match.teamA ? match.teamAShort : match.teamBShort;
       const inn1State = computeInningsState(
         1,
         match.innings1Team,
         match.innings2Team,
         inn1Balls,
         match.oversLimit,
-        null
+        null,
+        match.customRosters,
+        inn1Short,
+        inn2Short
       );
       const target = match.currentInnings === 2 ? inn1State.runs + 1 : null;
       const activeInnings: 1 | 2 = match.currentInnings;
@@ -453,7 +654,10 @@ export class PostgresMatchStore implements MatchStore {
               match.innings1Team,
               inn2Balls,
               match.oversLimit,
-              target
+              target,
+              match.customRosters,
+              inn2Short,
+              inn1Short
             )
           : inn1State;
 
@@ -476,12 +680,23 @@ export class PostgresMatchStore implements MatchStore {
         target,
       });
 
+      if (stillEnded && !input.externalSnapshot) {
+        throw new ConflictError('Match has already completed');
+      }
+
+      const snap = input.externalSnapshot;
       const totalRuns = input.runsOffBat + input.extras;
-      const newTeamRuns = activeState.runs + totalRuns;
-      const newTeamWickets = activeState.wickets + (input.isWicket ? 1 : 0);
-      const newLegalBalls = activeState.legalBalls + (input.isLegal ? 1 : 0);
-      const oversDisplay = formatOvers(newLegalBalls);
-      const runRate = computeRunRate(newTeamRuns, newLegalBalls);
+      const newTeamRuns = snap ? snap.teamRuns : activeState.runs + totalRuns;
+      const newTeamWickets = snap
+        ? snap.teamWickets
+        : activeState.wickets + (input.isWicket ? 1 : 0);
+      const newLegalBalls = snap
+        ? snap.legalBallsInnings
+        : activeState.legalBalls + (input.isLegal ? 1 : 0);
+      const effectiveOver = snap ? snap.over : over;
+      const effectiveBallInOver = snap ? snap.ballInOver : ballInOver;
+      const oversDisplay = snap ? snap.overs : formatOvers(newLegalBalls);
+      const runRate = snap ? snap.runRate : computeRunRate(newTeamRuns, newLegalBalls);
       const seq = match.lastSeq + 1;
       const now = new Date().toISOString();
       const ballId = crypto.randomUUID();
@@ -492,8 +707,8 @@ export class PostgresMatchStore implements MatchStore {
         cycle: match.currentCycle,
         seq,
         innings: activeInnings,
-        over,
-        ballInOver,
+        over: effectiveOver,
+        ballInOver: effectiveBallInOver,
         isLegal: input.isLegal,
         runsOffBat: input.runsOffBat,
         extras: input.extras,
@@ -553,11 +768,11 @@ export class PostgresMatchStore implements MatchStore {
       );
 
       const maxLegalBalls = match.oversLimit * 6;
-      const targetReached = target !== null && newTeamRuns >= target;
+      const targetReached = !snap && target !== null && newTeamRuns >= target;
       const inningsFinishedNow =
-        newTeamWickets >= 10 || newLegalBalls >= maxLegalBalls || targetReached;
+        !snap && (newTeamWickets >= 10 || newLegalBalls >= maxLegalBalls || targetReached);
       const overFinishedNow =
-        (input.isLegal && newLegalBalls % 6 === 0) || inningsFinishedNow;
+        !snap && ((input.isLegal && newLegalBalls % 6 === 0) || inningsFinishedNow);
 
       let scoredOver: AppendBallResult['scoredOver'] = null;
       if (overFinishedNow) {
@@ -830,6 +1045,12 @@ export class PostgresMatchStore implements MatchStore {
     await this.pool.query(
       'INSERT INTO chat_messages (id, match_id, user_id, user_name, text, created_at) VALUES ($1,$2,$3,$4,$5,$6)',
       [id, input.matchId, input.userId, input.userName, input.text, now]
+    );
+    await this.pool.query(
+      `DELETE FROM chat_messages WHERE match_id = $1 AND id NOT IN (
+        SELECT id FROM chat_messages WHERE match_id = $1 ORDER BY created_at DESC LIMIT 500
+      )`,
+      [input.matchId]
     );
     return {
       id,

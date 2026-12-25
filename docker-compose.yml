@@ -33,9 +33,19 @@ services:
       DATABASE_URL: postgres://postgres:password@postgres:5432/krikbuzz
       REDIS_URL: redis://redis:6379
       ENABLE_SIMULATOR: "true"
+      PAUSE_SIMULATOR_WHEN_IDLE: ${PAUSE_SIMULATOR_WHEN_IDLE:-false}
       SIMULATOR_INTERVAL_MS: 2500
-      JWT_SECRET: ${JWT_SECRET:-krikbuzz-docker-secret}
+      JWT_SECRET: ${JWT_SECRET:-krikbuzz-local-docker-secret-change-in-prod}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_COMMENTARY_MODE: ${GEMINI_COMMENTARY_MODE:-highlights}
+      CRICKETDATA_API_KEY: ${CRICKETDATA_API_KEY:-}
+      CRICKETDATA_POLL_INTERVAL_MS: ${CRICKETDATA_POLL_INTERVAL_MS:-900000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,8 +62,18 @@ services:
       DATABASE_URL: postgres://postgres:password@postgres:5432/krikbuzz
       REDIS_URL: redis://redis:6379
       ENABLE_SIMULATOR: "false"
-      JWT_SECRET: ${JWT_SECRET:-krikbuzz-docker-secret}
+      PAUSE_SIMULATOR_WHEN_IDLE: ${PAUSE_SIMULATOR_WHEN_IDLE:-false}
+      JWT_SECRET: ${JWT_SECRET:-krikbuzz-local-docker-secret-change-in-prod}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_COMMENTARY_MODE: ${GEMINI_COMMENTARY_MODE:-highlights}
+      CRICKETDATA_API_KEY: ${CRICKETDATA_API_KEY:-}
+      CRICKETDATA_POLL_INTERVAL_MS: ${CRICKETDATA_POLL_INTERVAL_MS:-900000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-}
     depends_on:
       postgres:
         condition: service_healthy

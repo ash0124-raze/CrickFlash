@@ -40,7 +40,12 @@ test('50 concurrent WebSocket clients receive every ball within 1 second', async
   const store = new SqliteMatchStore(':memory:');
   const runtime = await createAppRuntime({
     store,
-    config: { enableSimulator: false, llmProvider: 'local' },
+    config: {
+      enableSimulator: false,
+      llmProvider: 'local',
+      cricketDataApiKey: null,
+      redisUrl: null,
+    },
   });
   const port = await runtime.start(0);
   const wsUrl = `ws://127.0.0.1:${port}/ws?matchId=ipl-classic`;
@@ -103,7 +108,12 @@ test('Reconnecting client with since=<seq> receives every missed ball in order b
   const store = new SqliteMatchStore(':memory:');
   const runtime = await createAppRuntime({
     store,
-    config: { enableSimulator: false, llmProvider: 'local' },
+    config: {
+      enableSimulator: false,
+      llmProvider: 'local',
+      cricketDataApiKey: null,
+      redisUrl: null,
+    },
   });
   const port = await runtime.start(0);
   const wsBase = `ws://127.0.0.1:${port}/ws?matchId=ipl-classic`;
@@ -180,8 +190,12 @@ test('G1 Multi-instance WebSocket scaling fans out balls across two instances vi
     config: {
       instanceId: 'api-1',
       sqlitePath: dbPath,
+      databaseUrl: null,
+      redisUrl: null,
+      dbDriver: 'sqlite',
       enableSimulator: false,
       llmProvider: 'local',
+      cricketDataApiKey: null,
     },
   });
   const runtimeB = await createAppRuntime({
@@ -189,8 +203,12 @@ test('G1 Multi-instance WebSocket scaling fans out balls across two instances vi
     config: {
       instanceId: 'api-2',
       sqlitePath: dbPath,
+      databaseUrl: null,
+      redisUrl: null,
+      dbDriver: 'sqlite',
       enableSimulator: false,
       llmProvider: 'local',
+      cricketDataApiKey: null,
     },
     skipSeed: true,
   });

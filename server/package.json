@@ -7,16 +7,18 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "npm run test:unit && npm run test:contract && npm run test:scale",
+    "test": "npm run test:unit && npm run test:contract && npm run test:scale && npm run test:hardening",
     "test:unit": "tsx --test tests/unit.test.ts",
     "test:contract": "tsx --test tests/contract.test.ts",
-    "test:scale": "tsx --test tests/scale.test.ts"
+    "test:scale": "tsx --test tests/scale.test.ts",
+    "test:hardening": "tsx --test tests/hardening.test.ts"
   },
   "dependencies": {
     "@google/genai": "*",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "google-auth-library": "^11.4.1",
     "ioredis": "^5.4.2",
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.13.1",

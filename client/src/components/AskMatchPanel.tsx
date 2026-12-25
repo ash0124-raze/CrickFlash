@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Bot, Mic, MicOff, Send, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
 import { ApiError, api } from '../api';
 import { AskResponse } from '../types';
+import { SolarIcon } from './SolarIcon';
 
 interface AskMatchPanelProps {
   matchId: string;
@@ -70,7 +70,7 @@ export function AskMatchPanel({ matchId, token, isOffline }: AskMatchPanelProps)
         window.speechSynthesis.speak(utter);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to query match AI');
+      setError(err instanceof ApiError ? err.message : 'Unable to answer right now');
     } finally {
       setLoading(false);
     }
@@ -112,7 +112,7 @@ export function AskMatchPanel({ matchId, token, isOffline }: AskMatchPanelProps)
     };
     rec.onerror = () => {
       setListening(false);
-      setError('Could not capture voice input. Please try again or type your question.');
+      setError('Voice capture did not succeed. Try speaking again or type your question.');
     };
     rec.onend = () => {
       setListening(false);
@@ -126,23 +126,27 @@ export function AskMatchPanel({ matchId, token, isOffline }: AskMatchPanelProps)
     <div className="panel-body stack-md">
       <div className="ask-header">
         <div className="title-with-icon">
-          <Bot size={16} />
-          <strong>Ask the Match</strong>
+          <SolarIcon name="cpu-bolt-linear" size={16} />
+          <strong>Ask the match</strong>
         </div>
         <button
           type="button"
           className={`icon-pill ${speakReplies ? 'active' : ''}`}
           onClick={() => setSpeakReplies((v) => !v)}
-          title="Read AI answers aloud"
+          title="Read answers aloud"
           aria-pressed={speakReplies}
         >
-          {speakReplies ? <Volume2 size={14} /> : <VolumeX size={14} />}
-          <span>{speakReplies ? 'Voice On' : 'Voice Off'}</span>
+          {speakReplies ? (
+            <SolarIcon name="volume-loud-linear" size={14} />
+          ) : (
+            <SolarIcon name="volume-cross-linear" size={14} />
+          )}
+          <span>{speakReplies ? 'Voice on' : 'Voice off'}</span>
         </button>
       </div>
 
       <p className="muted-xs">
-        Grounded strictly in stored ball-by-ball records. Questions outside match data are refused.
+        Answers come strictly from balls recorded in this match. Unrecorded topics are declined.
       </p>
 
       <div className="chip-row">
@@ -166,7 +170,11 @@ export function AskMatchPanel({ matchId, token, isOffline }: AskMatchPanelProps)
           maxLength={400}
           disabled={loading || isOffline}
           placeholder={
-            listening ? 'Listening...' : isOffline ? 'Offline — Ask AI unavailable' : 'Ask about runs, batters, wickets...'
+            listening
+              ? 'Listening...'
+              : isOffline
+              ? 'Offline — Ask AI unavailable'
+              : 'Ask about runs, batters, wickets...'
           }
           aria-label="Ask a question about the match"
           onChange={(e) => setQuestion(e.target.value)}
@@ -178,18 +186,22 @@ export function AskMatchPanel({ matchId, token, isOffline }: AskMatchPanelProps)
             disabled={loading || isOffline}
             onClick={toggleVoiceMic}
             aria-label={listening ? 'Stop voice input' : 'Ask using voice microphone'}
-            title="Voice Ask the match"
+            title="Voice question"
           >
-            {listening ? <MicOff size={16} /> : <Mic size={16} />}
+            {listening ? (
+              <SolarIcon name="microphone-2-off-linear" size={16} />
+            ) : (
+              <SolarIcon name="microphone-2-linear" size={16} />
+            )}
           </button>
         )}
         <button
           type="submit"
           className="btn-primary"
           disabled={loading || isOffline || !question.trim()}
-          aria-label="Submit match question"
+          aria-label="Ask"
         >
-          <Send size={16} />
+          <SolarIcon name="plain-linear" size={16} />
         </button>
       </form>
 
@@ -202,7 +214,7 @@ export function AskMatchPanel({ matchId, token, isOffline }: AskMatchPanelProps)
       <div className="qa-history">
         {history.length === 0 ? (
           <div className="empty-state">
-            <p>Ask a question or tap a prompt above to query the live match database.</p>
+            <p>Ask a question or pick a prompt above to check live match stats.</p>
           </div>
         ) : (
           history.map((turn) => (
@@ -211,10 +223,8 @@ export function AskMatchPanel({ matchId, token, isOffline }: AskMatchPanelProps)
               <div className="qa-a">{turn.response.answer}</div>
               <div className="qa-footer">
                 <span className={`ground-badge ${turn.response.refused ? 'refused' : 'verified'}`}>
-                  <ShieldCheck size={12} />
-                  {turn.response.refused
-                    ? 'Out of scope · Refused safely'
-                    : 'Verified from DB facts'}
+                  <SolarIcon name="shield-check-linear" size={12} />
+                  {turn.response.refused ? 'Outside match records' : 'From match scorecard'}
                 </span>
               </div>
             </div>

@@ -2,6 +2,7 @@ import {
   BallRecord,
   BattingStat,
   BowlingStat,
+  CustomTeamRosters,
   InningsSummaryRecord,
   InningsSummarySnapshot,
   MatchDetailView,
@@ -108,11 +109,26 @@ export function scorePredictionBucket(
   return { actualBucket, points: 0 };
 }
 
-function getRoster(teamName: string): { batters: string[]; bowlers: string[] } {
+export function getRoster(
+  teamName: string,
+  customRosters?: CustomTeamRosters | null,
+  shortName?: string
+): { batters: string[]; bowlers: string[] } {
+  const prefix = (shortName || teamName).replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'TM';
+  const custom = customRosters?.[teamName];
+  if (custom) {
+    const batters = Array.from({ length: 11 }, (_, i) => custom.batters[i] || `${prefix} Batter ${i + 1}`);
+    const rawBowlers = custom.bowlers.filter(Boolean);
+    const bowlers = Array.from(
+      { length: 5 },
+      (_, i) => rawBowlers[i] || `${prefix} Bowler ${i + 1}`
+    );
+    return { batters, bowlers };
+  }
   return (
     TEAM_ROSTERS[teamName] ?? {
-      batters: Array.from({ length: 11 }, (_, i) => `${teamName.slice(0, 3).toUpperCase()} Batter ${i + 1}`),
-      bowlers: Array.from({ length: 5 }, (_, i) => `${teamName.slice(0, 3).toUpperCase()} Bowler ${i + 1}`),
+      batters: Array.from({ length: 11 }, (_, i) => `${prefix} Batter ${i + 1}`),
+      bowlers: Array.from({ length: 5 }, (_, i) => `${prefix} Bowler ${i + 1}`),
     }
   );
 }
@@ -131,10 +147,13 @@ export function computeInningsState(
   bowlingTeam: string,
   inningsBalls: BallRecord[],
   oversLimit: number,
-  target: number | null
+  target: number | null,
+  customRosters?: CustomTeamRosters | null,
+  battingShort?: string,
+  bowlingShort?: string
 ): InningsState {
-  const roster = getRoster(battingTeam);
-  const bowlingRoster = getRoster(bowlingTeam);
+  const roster = getRoster(battingTeam, customRosters, battingShort);
+  const bowlingRoster = getRoster(bowlingTeam, customRosters, bowlingShort);
 
   const batterMap = new Map<string, BattingStat>();
   const ensureBatter = (name: string): BattingStat => {
@@ -349,30 +368,89 @@ export function buildMatchDetailView(
   cycleBalls: BallRecord[],
   summaries: InningsSummaryRecord[] = []
 ): MatchDetailView {
+  const ext = match.externalScore ?? null;
   const inn1Balls = cycleBalls.filter((b) => b.innings === 1);
   const inn2Balls = cycleBalls.filter((b) => b.innings === 2);
 
-  const innings1State = computeInningsState(
+  const inn1Short = match.innings1Team === match.teamB ? match.teamBShort : match.teamAShort;
+  const inn2Short = match.innings2Team === match.teamA ? match.teamAShort : match.teamBShort;
+
+  let innings1State = computeInningsState(
     1,
     match.innings1Team,
     match.innings2Team,
     inn1Balls,
     match.oversLimit,
-    null
+    null,
+    match.customRosters,
+    inn1Short,
+    inn2Short
   );
 
-  const target = innings1State.completed || match.currentInnings === 2 ? innings1State.runs + 1 : null;
-  const innings2State =
-    match.currentInnings === 2 || inn2Balls.length > 0
+  if (ext?.innings1) {
+    const e1 = ext.innings1;
+    const completed1 =
+      match.currentInnings === 2 ||
+      match.status === 'completed' ||
+      e1.wickets >= 10 ||
+      e1.legalBalls >= match.oversLimit * 6;
+    innings1State = {
+      ...innings1State,
+      battingTeam: e1.battingTeam || innings1State.battingTeam,
+      runs: e1.runs,
+      wickets: e1.wickets,
+      legalBalls: e1.legalBalls,
+      overs: e1.oversDisplay,
+      runRate: e1.runRate,
+      completed: completed1,
+      battingCard: [],
+      bowlingCard: [],
+      overTotals: {},
+    };
+  }
+
+  const target =
+    innings1State.completed || match.currentInnings === 2 || Boolean(ext?.innings2)
+      ? innings1State.runs + 1
+      : null;
+
+  let innings2State =
+    match.currentInnings === 2 || inn2Balls.length > 0 || Boolean(ext?.innings2)
       ? computeInningsState(
           2,
           match.innings2Team,
           match.innings1Team,
           inn2Balls,
           match.oversLimit,
-          target
+          target,
+          match.customRosters,
+          inn2Short,
+          inn1Short
         )
       : null;
+
+  if (ext?.innings2 && innings2State) {
+    const e2 = ext.innings2;
+    const targetReached = target !== null && e2.runs >= target;
+    const completed2 =
+      match.status === 'completed' ||
+      targetReached ||
+      e2.wickets >= 10 ||
+      e2.legalBalls >= match.oversLimit * 6;
+    innings2State = {
+      ...innings2State,
+      battingTeam: e2.battingTeam || innings2State.battingTeam,
+      runs: e2.runs,
+      wickets: e2.wickets,
+      legalBalls: e2.legalBalls,
+      overs: e2.oversDisplay,
+      runRate: e2.runRate,
+      completed: completed2,
+      battingCard: [],
+      bowlingCard: [],
+      overTotals: {},
+    };
+  }
 
   const activeState = match.currentInnings === 2 && innings2State ? innings2State : innings1State;
 
@@ -433,10 +511,10 @@ export function buildMatchDetailView(
     autoSimulate: match.autoSimulate,
     loopForever: match.loopForever,
     winner: match.winner,
-    resultText: match.resultText,
-    striker: activeState.completed ? null : activeState.striker,
-    nonStriker: activeState.completed ? null : activeState.nonStriker,
-    bowler: activeState.completed ? null : activeState.currentBowler,
+    resultText: match.resultText ?? ext?.statusText ?? null,
+    striker: ext || activeState.completed ? null : activeState.striker,
+    nonStriker: ext || activeState.completed ? null : activeState.nonStriker,
+    bowler: ext || activeState.completed ? null : activeState.currentBowler,
     innings1: stripInternalInnings(innings1State),
     innings2: innings2State ? stripInternalInnings(innings2State) : null,
     activeInnings: stripInternalInnings(activeState),

@@ -30,6 +30,8 @@ test('Full API & WebSocket contract verification', async () => {
       enableSimulator: true,
       simulatorIntervalMs: 1200,
       llmProvider: 'local',
+      cricketDataApiKey: null,
+      redisUrl: null,
     },
   });
 
@@ -250,7 +252,12 @@ test('G2 Innings end emits 3-highlight AI summary and looping demo keeps monoton
   const store = new SqliteMatchStore(':memory:');
   const runtime = await createAppRuntime({
     store,
-    config: { enableSimulator: false, llmProvider: 'local' },
+    config: {
+      enableSimulator: false,
+      llmProvider: 'local',
+      cricketDataApiKey: null,
+      redisUrl: null,
+    },
   });
   // Create a crisp 1-over looping match to verify Innings 1 -> G2 summary -> Innings 2 -> Cycle 2 monotonic seq
   await store.ensureMatchExists({

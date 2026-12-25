@@ -9,11 +9,14 @@ import { seedDatabase } from './db/seed.js';
 import { SqliteMatchStore } from './db/sqliteStore.js';
 import { MatchStore } from './db/store.js';
 import { BallSimulator } from './engine/simulator.js';
+import { isOriginAllowed, securityHeadersMiddleware } from './middleware/security.js';
 import { LocalPubSubBus, PubSubBus, RedisPubSubBus } from './pubsub/bus.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createMatchesRouter } from './routes/matches.js';
 import { AiService } from './services/aiService.js';
 import { AuthService } from './services/authService.js';
+import { CricketDataSyncService } from './services/cricketDataSync.js';
+import { GoogleAuthService, GoogleTokenVerifier } from './services/googleAuth.js';
 import { MemoryRateLimiter, RateLimiter, RedisRateLimiter } from './services/rateLimiter.js';
 import { WsHub } from './services/wsHub.js';
 
@@ -25,8 +28,10 @@ export interface AppRuntime {
   pubsub: PubSubBus;
   wsHub: WsHub;
   simulator: BallSimulator;
+  cricketDataSync: CricketDataSyncService;
   ai: AiService;
   auth: AuthService;
+  googleAuth: GoogleAuthService;
   rateLimiter: RateLimiter;
   start(port?: number): Promise<number>;
   stop(): Promise<void>;
@@ -37,6 +42,7 @@ export interface CreateRuntimeOptions {
   store?: MatchStore;
   pubsub?: PubSubBus;
   rateLimiter?: RateLimiter;
+  googleVerifier?: GoogleTokenVerifier;
   skipSeed?: boolean;
 }
 
@@ -64,27 +70,74 @@ export async function createAppRuntime(options: CreateRuntimeOptions = {}): Prom
     (config.redisUrl ? new RedisRateLimiter(config.redisUrl) : new MemoryRateLimiter());
 
   const auth = new AuthService(config.jwtSecret);
+  const googleAuth = new GoogleAuthService(config, options.googleVerifier);
   const ai = new AiService(config);
-  const wsHub = new WsHub(store, pubsub);
-  const simulator = new BallSimulator(store, wsHub, ai, config.simulatorIntervalMs);
+
+  let simulatorRef: BallSimulator | null = null;
+  let cricketSyncRef: CricketDataSyncService | null = null;
+  const wsHub = new WsHub(store, pubsub, {
+    config,
+    onViewerActivity: () => {
+      simulatorRef?.notifyActivity();
+      cricketSyncRef?.triggerIfStale();
+    },
+  });
+  const simulator = new BallSimulator(
+    store,
+    wsHub,
+    ai,
+    config.simulatorIntervalMs,
+    config.pauseSimulatorWhenIdle
+  );
+  simulatorRef = simulator;
+
+  const cricketDataSync = new CricketDataSyncService(config, store, wsHub, ai);
+  cricketSyncRef = cricketDataSync;
 
   const app = express();
-  app.use(cors());
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(securityHeadersMiddleware(config));
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin) {
+          callback(null, true);
+          return;
+        }
+        if (config.corsOrigins.length > 0) {
+          const normalized = origin.trim().replace(/\/+$/, '');
+          callback(null, config.corsOrigins.includes(normalized));
+          return;
+        }
+        if (!config.isProd) {
+          const ok = isOriginAllowed(origin, undefined, config);
+          callback(null, ok);
+          return;
+        }
+        callback(null, false);
+      },
+      credentials: false,
+    })
+  );
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
       instanceId: config.instanceId,
+      env: config.nodeEnv,
       db: store.driver,
       pubsub: pubsub.kind,
       aiProvider: config.llmProvider,
+      simulatorIdlePaused: simulator.isIdlePaused('demo'),
+      cricketDataEnabled: cricketDataSync.isEnabled(),
       connectedClients: wsHub.getConnectedCount(),
       uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
     });
   });
 
-  app.use('/api/auth', createAuthRouter(store, auth));
+  app.use('/api/auth', createAuthRouter(store, auth, rateLimiter, config, googleAuth));
   app.use(
     '/api/matches',
     createMatchesRouter({
@@ -94,6 +147,8 @@ export async function createAppRuntime(options: CreateRuntimeOptions = {}): Prom
       wsHub,
       simulator,
       rateLimiter,
+      config,
+      cricketDataSync,
     })
   );
 
@@ -133,8 +188,10 @@ export async function createAppRuntime(options: CreateRuntimeOptions = {}): Prom
     pubsub,
     wsHub,
     simulator,
+    cricketDataSync,
     ai,
     auth,
+    googleAuth,
     rateLimiter,
     async start(port = config.port): Promise<number> {
       await new Promise<void>((resolve) => {
@@ -143,11 +200,13 @@ export async function createAppRuntime(options: CreateRuntimeOptions = {}): Prom
       const addr = server.address();
       const boundPort = typeof addr === 'object' && addr ? addr.port : port;
       if (config.enableSimulator) {
-        simulator.startAutoLoop('demo');
+        simulator.startAutoLoop(config.showDemoMatch ? 'demo' : null);
       }
+      cricketDataSync.startAutoPolling();
       return boundPort;
     },
     async stop(): Promise<void> {
+      cricketDataSync.stopAutoPolling();
       simulator.stopAutoLoop();
       await wsHub.close();
       await pubsub.close();

@@ -65,11 +65,21 @@ export interface MatchStore {
 
   // Users
   createUser(input: { email: string; name: string; passwordHash: string; role: Role }): Promise<User>;
+  upsertGoogleUser(input: {
+    googleId: string;
+    email: string;
+    name: string;
+    avatarUrl?: string | null;
+  }): Promise<User>;
   findUserByEmail(email: string): Promise<User | null>;
+  findUserByGoogleId(googleId: string): Promise<User | null>;
   findUserById(id: string): Promise<User | null>;
 
   // Matches & Balls
   listMatches(): Promise<MatchDetailView[]>;
+  ensureMatchExists(match: Omit<MatchRecord, 'updatedAt'>): Promise<boolean>;
+  createMatch(match: Omit<MatchRecord, 'updatedAt' | 'lastSeq' | 'currentCycle'>): Promise<MatchDetailView>;
+  upsertExternalMatch(match: Omit<MatchRecord, 'updatedAt' | 'lastSeq' | 'currentCycle'>): Promise<MatchRecord>;
   getMatchRecord(matchId: string): Promise<MatchRecord | null>;
   getMatchDetail(matchId: string): Promise<MatchDetailView | null>;
   getBallsSince(matchId: string, sinceSeq: number): Promise<BallRecord[]>;

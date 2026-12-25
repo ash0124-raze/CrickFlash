@@ -11,6 +11,9 @@ export interface User {
   email: string;
   name: string;
   role: Role;
+  authProvider?: 'local' | 'google';
+  googleId?: string | null;
+  avatarUrl?: string | null;
   passwordHash?: string;
   createdAt: string;
 }
@@ -20,6 +23,32 @@ export interface PublicUser {
   email: string;
   name: string;
   role: Role;
+  authProvider?: 'local' | 'google';
+  avatarUrl?: string | null;
+}
+
+export interface ExternalInningsScore {
+  battingTeam: string;
+  runs: number;
+  wickets: number;
+  oversDisplay: string;
+  legalBalls: number;
+  runRate: number;
+}
+
+export type CustomTeamRosters = Record<
+  string,
+  {
+    batters: string[];
+    bowlers: string[];
+  }
+>;
+
+export interface ExternalScoreData {
+  statusText?: string | null;
+  innings1?: ExternalInningsScore | null;
+  innings2?: ExternalInningsScore | null;
+  updatedAt: string;
 }
 
 export interface MatchRecord {
@@ -43,6 +72,8 @@ export interface MatchRecord {
   loopForever: boolean;
   winner: string | null;
   resultText: string | null;
+  externalScore?: ExternalScoreData | null;
+  customRosters?: CustomTeamRosters | null;
   updatedAt: string;
 }
 
@@ -240,6 +271,15 @@ export interface NewBallInput {
   nonStriker: string;
   bowler: string;
   shot: string;
+  externalSnapshot?: {
+    over: number;
+    ballInOver: number;
+    teamRuns: number;
+    teamWickets: number;
+    legalBallsInnings: number;
+    overs: string;
+    runRate: number;
+  };
 }
 
 export type PubSubEvent =

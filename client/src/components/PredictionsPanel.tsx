@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Award, CheckCircle2, Lock, Target } from 'lucide-react';
 import { ApiError, api } from '../api';
+import { SolarIcon } from './SolarIcon';
 import {
   LeaderboardEntry,
   MatchDetailView,
@@ -21,8 +21,8 @@ interface PredictionsPanelProps {
 }
 
 const BUCKETS: Array<{ value: PredictionBucket; label: string; hint: string }> = [
-  { value: '0-5', label: '0–5 runs', hint: 'Tight over' },
-  { value: '6-10', label: '6–10 runs', hint: 'Balanced' },
+  { value: '0-5', label: '0–5 runs', hint: 'Quiet over' },
+  { value: '6-10', label: '6–10 runs', hint: 'Steady' },
   { value: '11+', label: '11+ runs', hint: 'Big over' },
 ];
 
@@ -61,9 +61,9 @@ export function PredictionsPanel({
         token
       );
       onPredictionCreated(res.prediction);
-      setSuccess(`Locked ${bucket} for Innings ${match.currentInnings}, Over ${targetOver}`);
+      setSuccess(`Saved ${bucket} runs for Over ${targetOver}.`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not submit prediction');
+      setError(err instanceof ApiError ? err.message : 'Could not save prediction');
     } finally {
       setSubmitting(false);
     }
@@ -71,25 +71,26 @@ export function PredictionsPanel({
 
   return (
     <div className="panel-body stack-md">
-      <div className="predict-card">
+      <div className="predict-block">
         <div className="predict-head">
           <div className="title-with-icon">
-            <Target size={16} />
-            <strong>Next Over Predictor</strong>
+            <SolarIcon name="target-linear" size={16} />
+            <strong>Next over runs</strong>
           </div>
           {targetOver ? (
             <span className="pill open-pill tabular">
-              Inn {match.currentInnings} · Over {targetOver} Open
+              Innings {match.currentInnings}, Over {targetOver} open
             </span>
           ) : (
             <span className="pill locked-pill">
-              <Lock size={12} /> Final Over
+              <SolarIcon name="lock-keyhole-linear" size={12} /> Closed
             </span>
           )}
         </div>
 
         <p className="muted-xs">
-          10 pts for exact bucket · 3 pts for adjacent bucket · Locks automatically on first ball.
+          Score 10 points for an exact pick or 3 points for the neighbouring range. Picks lock as
+          soon as the over starts.
         </p>
 
         {!user ? (
@@ -98,14 +99,14 @@ export function PredictionsPanel({
           </button>
         ) : existingForTarget ? (
           <div className="alert success" role="status">
-            <CheckCircle2 size={15} />
+            <SolarIcon name="check-circle-linear" size={15} />
             <span>
-              Your pick for Over {targetOver}: <strong>{existingForTarget.bucket}</strong> (waiting
-              for over completion)
+              Picked <strong>{existingForTarget.bucket}</strong> for Over {targetOver}, waiting for
+              the over to finish.
             </span>
           </div>
         ) : !targetOver ? (
-          <div className="muted-sm">No upcoming over left to predict in this innings.</div>
+          <div className="muted-sm">No upcoming overs left to predict in this innings.</div>
         ) : (
           <div className="bucket-grid">
             {BUCKETS.map((b) => (
@@ -137,15 +138,15 @@ export function PredictionsPanel({
 
       {user && (
         <div className="sub-section">
-          <h4 className="sub-title">Your Predictions (Cycle #{match.currentCycle})</h4>
+          <h4 className="sub-title">Your picks</h4>
           {predictions.length === 0 ? (
-            <p className="muted-xs">No predictions placed in this cycle yet.</p>
+            <p className="muted-xs">Choose a range above to place your first pick.</p>
           ) : (
             <div className="pred-history">
               {predictions.slice(0, 6).map((p) => (
                 <div key={p.id} className="pred-row tabular">
                   <span>
-                    Inn {p.innings} · Ov {p.over} · Pick <strong>{p.bucket}</strong>
+                    Inn {p.innings}, Ov {p.over}: <strong>{p.bucket}</strong>
                   </span>
                   {p.status === 'scored' ? (
                     <span
@@ -157,10 +158,10 @@ export function PredictionsPanel({
                           : 'miss'
                       }`}
                     >
-                      {p.actualRuns}r ({p.actualBucket}) · +{p.pointsAwarded} pts
+                      {p.actualRuns} runs (+{p.pointsAwarded} pts)
                     </span>
                   ) : (
-                    <span className="pts-badge pending">Pending</span>
+                    <span className="pts-badge pending">Waiting</span>
                   )}
                 </div>
               ))}
@@ -171,13 +172,13 @@ export function PredictionsPanel({
 
       <div className="sub-section">
         <div className="title-with-icon mb-xs">
-          <Award size={16} />
-          <h4 className="sub-title">Live Leaderboard</h4>
+          <SolarIcon name="medal-ribbon-star-linear" size={16} />
+          <h4 className="sub-title">Leaderboard</h4>
         </div>
 
         {leaderboard.length === 0 ? (
           <p className="muted-xs">
-            Leaderboard updates live once overs with fan predictions complete.
+            Rankings update live as soon as an over with fan picks finishes.
           </p>
         ) : (
           <div className="leaderboard-list">
@@ -190,7 +191,7 @@ export function PredictionsPanel({
                 <div className="lb-name">
                   <strong>{entry.name}</strong>
                   <small>
-                    {entry.exactHits} exact · {entry.closeHits} close · {entry.totalPredictions}{' '}
+                    {entry.exactHits} exact, {entry.closeHits} close from {entry.totalPredictions}{' '}
                     picks
                   </small>
                 </div>
