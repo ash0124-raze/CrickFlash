@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: krikbuzz-live
+    name: crickflash
     runtime: node
     plan: free
     region: singapore
