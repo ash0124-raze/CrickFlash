@@ -45,7 +45,7 @@ export function LoadingCurtain({ ready, onFinished }: LoadingCurtainProps) {
       },
     });
     if (barFillRef.current) {
-      tl.to(barFillRef.current, { scaleX: 1, duration: 0.14, ease: 'power2.out' }, 0);
+      tl.to(barFillRef.current, { scaleX: 1, duration: 0.12, ease: 'power2.out' }, 0);
     }
     if (pctRef.current) {
       pctRef.current.textContent = '100%';
@@ -55,10 +55,10 @@ export function LoadingCurtain({ ready, onFinished }: LoadingCurtainProps) {
       {
         yPercent: -100,
         opacity: 0.92,
-        duration: 0.56,
+        duration: 0.36,
         ease: 'power3.inOut',
       },
-      0.08
+      0.04
     );
   }, [reducedMotion]);
 
@@ -69,8 +69,8 @@ export function LoadingCurtain({ ready, onFinished }: LoadingCurtainProps) {
       return;
     }
 
-    const minTimer = window.setTimeout(() => setMinElapsed(true), 950);
-    const maxTimer = window.setTimeout(() => setForcedTimeout(true), 2400);
+    const minTimer = window.setTimeout(() => setMinElapsed(true), 450);
+    const maxTimer = window.setTimeout(() => setForcedTimeout(true), 1500);
 
     const root = rootRef.current;
     if (!root) {
@@ -91,7 +91,7 @@ export function LoadingCurtain({ ready, onFinished }: LoadingCurtainProps) {
         tl.fromTo(
           creaseRuleRef.current,
           { scaleX: 0, opacity: 0 },
-          { scaleX: 1, opacity: 1, duration: 0.65 },
+          { scaleX: 1, opacity: 1, duration: 0.42 },
           0
         );
       }
@@ -99,29 +99,29 @@ export function LoadingCurtain({ ready, onFinished }: LoadingCurtainProps) {
       if (logoRef.current) {
         tl.fromTo(
           logoRef.current,
-          { scale: 0.58, opacity: 0, y: 12 },
-          { scale: 1, opacity: 1, y: 0, duration: 0.55, ease: 'back.out(1.7)' },
-          0.08
+          { scale: 0.58, opacity: 0, y: 10 },
+          { scale: 1, opacity: 1, y: 0, duration: 0.4, ease: 'back.out(1.7)' },
+          0.04
         );
       }
 
       tl.fromTo(
         letters,
-        { y: 24, opacity: 0 },
-        { y: 0, opacity: 1, duration: 0.5, stagger: 0.07 },
-        0.2
+        { y: 20, opacity: 0 },
+        { y: 0, opacity: 1, duration: 0.36, stagger: 0.05 },
+        0.12
       );
 
       if (sub) {
-        tl.fromTo(sub, { y: 10, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4 }, 0.35);
+        tl.fromTo(sub, { y: 8, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3 }, 0.22);
       }
 
       if (barFillRef.current) {
         tl.fromTo(
           barFillRef.current,
-          { scaleX: 0.05 },
-          { scaleX: 0.92, duration: 0.9, ease: 'power2.out' },
-          0.12
+          { scaleX: 0.08 },
+          { scaleX: 0.94, duration: 0.45, ease: 'power2.out' },
+          0.08
         );
       }
 
@@ -129,7 +129,7 @@ export function LoadingCurtain({ ready, onFinished }: LoadingCurtainProps) {
         counter,
         {
           val: 94,
-          duration: 0.9,
+          duration: 0.45,
           ease: 'power2.out',
           onUpdate: () => {
             if (pctRef.current && !exitingRef.current) {
@@ -137,7 +137,7 @@ export function LoadingCurtain({ ready, onFinished }: LoadingCurtainProps) {
             }
           },
         },
-        0.12
+        0.08
       );
 
       if (arcOuterRef.current) {

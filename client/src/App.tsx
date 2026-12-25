@@ -333,17 +333,17 @@ export function App() {
 
   // Fetch selected match snapshot (with offline fallback)
   const loadMatchData = useCallback(
-    async (matchId: string) => {
+    async (matchId: string, refreshList = false) => {
       setLoadingMatch(true);
       setLoadError(null);
       try {
-        const [listRes, detailRes, lbRes, chatRes] = await Promise.all([
-          api.listMatches(),
+        const [detailRes, lbRes, chatRes, listRes] = await Promise.all([
           api.getMatch(matchId),
           api.getLeaderboard(matchId),
           api.getChat(matchId),
+          refreshList ? api.listMatches() : Promise.resolve(null),
         ]);
-        setMatches(listRes.matches);
+        if (listRes) setMatches(listRes.matches);
         setMatch(detailRes.match);
         setBalls(detailRes.match.recentBalls);
         lastSeqRef.current = detailRes.match.lastSeq;
@@ -812,7 +812,7 @@ export function App() {
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={() => void loadMatchData(selectedMatchId)}
+                  onClick={() => void loadMatchData(selectedMatchId, true)}
                 >
                   <SolarIcon name="restart-linear" size={15} /> Retry
                 </button>

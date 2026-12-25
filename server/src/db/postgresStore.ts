@@ -147,7 +147,12 @@ export class PostgresMatchStore implements MatchStore {
   private pool: Pool;
 
   constructor(databaseUrl: string) {
-    this.pool = new Pool({ connectionString: databaseUrl });
+    this.pool = new Pool({
+      connectionString: databaseUrl,
+      max: 10,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+    });
   }
 
   async init(): Promise<void> {
@@ -533,14 +538,62 @@ export class PostgresMatchStore implements MatchStore {
        updated_at DESC,
        id ASC`
     );
-    const results: MatchDetailView[] = [];
-    for (const row of res.rows) {
-      const m = rowToMatch(row);
-      const balls = await this.getCycleBalls(m.id, m.currentCycle);
-      const summaries = await this.getInningsSummaries(m.id, m.currentCycle);
-      results.push(buildMatchDetailView(m, balls, summaries));
+    if (res.rows.length === 0) return [];
+
+    const matches = res.rows.map(rowToMatch);
+    const matchIds = matches.map((m) => m.id);
+    const cycleByMatch = new Map(matches.map((m) => [m.id, m.currentCycle]));
+
+    const [ballsRes, summariesRes] = await Promise.all([
+      this.pool.query(
+        'SELECT * FROM balls WHERE match_id = ANY($1) ORDER BY match_id ASC, seq ASC',
+        [matchIds]
+      ),
+      this.pool.query(
+        'SELECT * FROM innings_summaries WHERE match_id = ANY($1) ORDER BY innings ASC',
+        [matchIds]
+      ),
+    ]);
+
+    const ballsByMatch = new Map<string, BallRecord[]>();
+    for (const row of ballsRes.rows) {
+      const mId = String(row.match_id);
+      if (Number(row.cycle) !== cycleByMatch.get(mId)) continue;
+      let arr = ballsByMatch.get(mId);
+      if (!arr) {
+        arr = [];
+        ballsByMatch.set(mId, arr);
+      }
+      arr.push(rowToBall(row));
     }
-    return results;
+
+    const summariesByMatch = new Map<string, InningsSummaryRecord[]>();
+    for (const row of summariesRes.rows) {
+      const mId = String(row.match_id);
+      if (Number(row.cycle) !== cycleByMatch.get(mId)) continue;
+      let arr = summariesByMatch.get(mId);
+      if (!arr) {
+        arr = [];
+        summariesByMatch.set(mId, arr);
+      }
+      arr.push({
+        id: String(row.id),
+        matchId: mId,
+        cycle: Number(row.cycle),
+        innings: Number(row.innings) as 1 | 2,
+        summaryText: String(row.summary_text),
+        highlights: JSON.parse(String(row.highlights_json)) as string[],
+        createdAt: new Date(String(row.created_at)).toISOString(),
+      });
+    }
+
+    return matches.map((m) =>
+      buildMatchDetailView(
+        m,
+        ballsByMatch.get(m.id) ?? [],
+        summariesByMatch.get(m.id) ?? []
+      )
+    );
   }
 
   async getMatchRecord(matchId: string): Promise<MatchRecord | null> {
@@ -551,8 +604,10 @@ export class PostgresMatchStore implements MatchStore {
   async getMatchDetail(matchId: string): Promise<MatchDetailView | null> {
     const m = await this.getMatchRecord(matchId);
     if (!m) return null;
-    const balls = await this.getCycleBalls(matchId, m.currentCycle);
-    const summaries = await this.getInningsSummaries(matchId, m.currentCycle);
+    const [balls, summaries] = await Promise.all([
+      this.getCycleBalls(matchId, m.currentCycle),
+      this.getInningsSummaries(matchId, m.currentCycle),
+    ]);
     return buildMatchDetailView(m, balls, summaries);
   }
 

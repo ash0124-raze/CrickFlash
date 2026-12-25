@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'crickflash-shell-v2';
+const SHELL_CACHE = 'crickflash-shell-v3';
 const API_CACHE = 'crickflash-api-v1';
 const SHELL_ASSETS = [
   '/',
