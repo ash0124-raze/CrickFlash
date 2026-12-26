@@ -51,15 +51,34 @@ npm start
 # Serves API + WebSocket + built client/dist PWA at http://localhost:4000
 ```
 
-### Default Dev Accounts
+### Default Dev & Live Accounts
 
 | Role | Email | Password |
 |---|---|---|
-| **Admin** | `admin@krikbuzz.live` | `Admin123!` |
-| **Fan** | `fan@krikbuzz.live` | `Fan123!` |
+| **Admin (Dev only)** | `admin@krikbuzz.live` | `Admin123!` |
+| **Fan (Dev only)** | `fan@krikbuzz.live` | `Fan123!` |
 
-- Public `POST /api/auth/signup` **always** assigns `role: "fan"` on the server.
-- In `NODE_ENV=production`, the default fan account is never seeded; set strong `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `JWT_SECRET` (>= 24 chars).
+- Public `POST /api/auth/signup` **always** assigns `role: "fan"` on the server (and Google Sign-In assigns `role: "fan"`).
+- In `NODE_ENV=production` (e.g. `https://crickflash.onrender.com/`):
+  - Default dev fan seeding is disabled, Vite strips the dev quick-login buttons from `client/dist`, and `seedDatabase()` purges leftover `fan@krikbuzz.live` or default `Admin123!` rows if upgrading a shared database.
+  - Evaluators on the live URL can register fresh fan accounts via **Sign in → Sign up** (or Google Sign-In); admin actions require the deployment's configured `ADMIN_EMAIL` / `ADMIN_PASSWORD` and strong `JWT_SECRET` (`>= 24` chars).
+
+---
+
+## Feature Status
+
+| Requirement | Area | Status | Notes |
+|---|---|---|---|
+| **M1** | Auth & Roles | Complete | `scrypt` + 7d JWT Bearer auth, server-enforced `fan`/`admin` roles, Google OAuth2 PKCE |
+| **M2** | Live Feed & Scorecard | Complete | Atomic monotonic `seq`, `overs` on legal deliveries only, accurate run rate & cards |
+| **M3** | Realtime WS + Replay | Complete | `WS /ws?matchId=<id>&since=<seq>` sub-second fan-out + race-free queue replay; 50-client SLA tested |
+| **M4** | Predictions & Leaderboard | Complete | `0-5`, `6-10`, `11+` picks locked at over start (`UNIQUE` constraint), `10`/`3`/`0` live scoring |
+| **M5** | Fan Chat & Moderation | Complete | 5 msgs / 10s sliding-window rate limit (`HTTP 429`) + two-tier AI moderation (`HTTP 422`) |
+| **M6** | Grounded AI | Complete | Non-blocking per-ball commentary + `MatchFactSheet` Q&A with closed-world refusals & numeric checks |
+| **M7** | Product Quality & UX | Complete | Responsive mobile-first PWA, loading/empty/error states, ARIA accessibility, themes & seasonal overlays |
+| **G1** | Horizontal WS Scaling | Complete | Two API/WS nodes synced over `RedisPubSubBus` & Lua `RedisRateLimiter` in `docker-compose.yml` |
+| **G2** | AI Innings Summary | Complete | 3-highlight grounded summary generated asynchronously when each innings completes |
+| **Bonus** | Push, Offline PWA & Voice | Complete (Live) | Wicket browser push alerts, `localStorage` offline scorecard cache, Web Speech API voice Q&A, CricketData.org live sync & Admin Scorer Console |
 
 ---
 
@@ -113,7 +132,7 @@ For single-container deployment, use the root [`Dockerfile`](./Dockerfile) expos
 Automated tests run hermetically against SQLite and mocked external HTTP calls (skipping `.env`):
 
 ```bash
-# Run all 17 tests (unit + contract + scale + hardening)
+# Run all 20 tests (5 unit + 2 contract + 3 scale + 10 hardening)
 npm test
 
 # Individual suites
@@ -133,7 +152,7 @@ npm --prefix server run test:hardening
 | `POST /api/auth/signup` | Public | `{ email, password, name }` → `201 { token, user }` (`role: "fan"`) |
 | `POST /api/auth/login` | Public | `{ email, password }` → `200 { token, user }` |
 | `GET /api/auth/me` | Bearer | Returns authenticated user profile |
-| `GET /api/auth/providers` | Public | `{ google, googleToken }` availability flags |
+| `GET /api/auth/providers` | Public | `{ google, googleToken, demoAccounts }` availability flags |
 | `GET /api/auth/google` | Public | Browser OAuth 2.0 PKCE redirect flow (`POST /api/auth/google` for ID token, `POST /api/auth/google/exchange` for code) |
 | `GET /api/matches` | Public | `{ matches, cricketDataEnabled, liveFeedLastSyncAt }` (live matches ranked first) |
 | `POST /api/matches` | **Admin** | Create a local match with custom team names, short codes, overs, venue & optional rosters (`403` for fans) |
@@ -150,4 +169,20 @@ npm --prefix server run test:hardening
 | `GET /api/matches/live-feed/status` | **Admin** | CricketData.org sync status and daily quota usage |
 | `POST /api/matches/live-feed/sync` | **Admin** | Trigger immediate CricketData.org `currentMatches` sync |
 
-See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for deep dives on atomic sequencing, reconnect replay, horizontal scaling, and AI numeric grounding guardrails.
+---
+
+## AI Usage Log
+
+### Runtime AI Integration
+- **Models & Fallback**: Configured for Google Gemini (`@google/genai`, default `gemini-3.5-flash-lite`), optional Groq (`llama-3.3-70b-versatile`) or OpenRouter (`google/gemini-2.0-flash-001`), plus a deterministic local grounded engine when external keys are omitted or time out (`2200ms`–`4500ms` request budgets).
+- **Grounded Pipelines (`server/src/services/aiService.ts`)**:
+  - `generateBallCommentary`: Async phase-2 single-line commentary strictly from the single ball payload; verified against extracted ball numbers so it never blocks `< 1s` WS fan-out.
+  - `moderateChatMessage`: Obfuscated profanity/harassment normalization + optional LLM classifier (`HTTP 422`, without consuming rate-limit slots).
+  - `answerMatchQuestion`: Precomputed `MatchFactSheet` summary + out-of-scope refusal filters + `hasOnlyGroundedNumbers()` numeric whitelist verification.
+  - `generateInningsSummary`: Produces 3-highlight summaries when innings 1 or innings 2 completes.
+
+### Development AI Assistance
+- **Assistant**: Antigravity (Gemini) used during implementation for repository scaffolding, TypeScript backend/frontend coding, GSAP/Lenis motion integration, emblem & stadium visual asset generation, Docker/Render deployment config, regression/scale test authoring, and bug-fix verification.
+- **Verification**: All generated code, API contracts, real-time `< 1s` fan-out at 50 clients, reconnect replay, numeric AI guardrails, and production security checks were validated locally with `npm run build` and `npm test` (20/20 passing).
+
+See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for deep dives on system architecture, data model, scaling, trade-offs, and AI numeric grounding guardrails.

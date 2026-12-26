@@ -1,6 +1,6 @@
-# Krikbuzz Live — System Architecture & Engineering Walkthrough
+# CrickFlash (Krikbuzz Live) — System Architecture & Engineering Walkthrough
 
-This document explains **why** Krikbuzz Live is architected the way it is, the concrete engineering problems solved, and how to scale systems like this in production.
+This document explains **why** CrickFlash is architected the way it is, the concrete engineering problems solved, the relational data model, key design trade-offs, and how to scale systems like this in production.
 
 ---
 
@@ -117,3 +117,32 @@ If 100,000 fans open the same match simultaneously, here is the exact order in w
    - *Fix*: Check `ws.bufferedAmount` before sending; drop/disconnect stalled clients cleanly and let them catch up via `?since=<seq>` when their network recovers.
 5. **Single-Leader Simulator Lock**:
    - At multi-instance scale, only one leader should auto-simulate `demo` balls (via `ENABLE_SIMULATOR=true` or a Redis `SET NX PX` lease lock) while PostgreSQL row locks (`FOR UPDATE`) protect sequence integrity.
+
+---
+
+## 8. Data Model (`SqliteMatchStore` / `PostgresMatchStore`)
+
+Both SQLite (`node:sqlite` WAL mode) and PostgreSQL (`pg`) share an identical relational schema through the `MatchStore` interface:
+
+| Table | Primary Key | Key Columns & Purpose | Integrity Constraints & Indexes |
+|---|---|---|---|
+| `users` | `id` | `email`, `name`, `password_hash` (`scrypt`), `role` (`fan` \| `admin`), `auth_provider` (`local` \| `google`), `google_id`, `avatar_url`, `created_at` | `UNIQUE(email)`, partial unique index `idx_users_google_id(google_id)`, `CHECK(role IN ('fan','admin'))` |
+| `matches` | `id` | `title`, `team_a`, `team_b`, `team_a_short`, `team_b_short`, `venue`, `overs_limit`, `status`, `current_cycle`, `current_innings`, `last_seq`, `batting_team`, `bowling_team`, `innings1_team`, `innings2_team`, `auto_simulate`, `loop_forever`, `winner`, `result_text`, `external_score_json`, `custom_rosters_json`, `updated_at` | Row-locked (`BEGIN IMMEDIATE` / `SELECT ... FOR UPDATE`) on every delivery to guard `last_seq` and cycle state |
+| `balls` | `id` | `match_id`, `cycle`, `seq`, `innings`, `over`, `ball_in_over`, `is_legal`, `runs_off_bat`, `extras`, `total_runs`, `extra_type`, `is_wicket`, `wicket_type`, `dismissed_batter`, `batter`, `non_striker`, `bowler`, `shot`, `commentary`, `team_runs`, `team_wickets`, `legal_balls_innings`, `overs_display`, `run_rate`, `created_at` | `UNIQUE(match_id, seq)`, `idx_balls_match_seq(match_id, seq)`, `idx_balls_match_cycle(match_id, cycle, innings, over)` |
+| `predictions` | `id` | `match_id`, `cycle`, `user_id`, `user_name`, `innings`, `over`, `bucket`, `status` (`pending` \| `scored`), `actual_runs`, `actual_bucket`, `points_awarded`, `created_at`, `scored_at` | `UNIQUE(match_id, cycle, user_id, innings, over)`, `CHECK(bucket IN ('0-5','6-10','11+'))`, `idx_predictions_match(match_id, cycle, innings, over)` |
+| `chat_messages` | `id` | `match_id`, `user_id`, `user_name`, `text`, `created_at` | `idx_chat_match_time(match_id, created_at)`, auto-pruned to latest `500` rows per match |
+| `innings_summaries` | `id` | `match_id`, `cycle`, `innings`, `summary_text`, `highlights_json`, `created_at` | `UNIQUE(match_id, cycle, innings)` |
+
+---
+
+## 9. Key Engineering Trade-Offs
+
+| Decision | Chosen Approach | Alternative Considered | Why / Trade-Off |
+|---|---|---|---|
+| **Dual Storage Layer** | Shared `MatchStore` with SQLite WAL (local/tests) and PostgreSQL (`pg`) | Postgres-only everywhere | SQLite runs tests and local dev with zero setup (`:memory:` / file), while Postgres enables shared multi-instance state in Docker and Render + Neon. |
+| **Pub/Sub & Rate Limiting** | `LocalPubSubBus` / `MemoryRateLimiter` fallback + Redis (`ioredis` + Lua) when `REDIS_URL` is set | Always require Redis | Eliminates external infra dependencies in single-node/free-tier deployments while preserving atomic multi-instance fan-out and sliding-window limits when scaled horizontally. |
+| **AI Commentary Timing** | Two-phase: broadcast ball immediately, enrich commentary asynchronously | Wait for LLM before publishing ball | Keeps `< 1s` WS fan-out SLA even if the LLM takes `2s` or rate-limits; trades a brief moment before rich commentary replaces/populates text. |
+| **AI Stat Grounding** | Deterministic `MatchFactSheet` + out-of-scope rules + post-LLM numeric token check | Send raw ball arrays directly to LLM | Eliminates LLM arithmetic errors and hallucinated stats (`hasOnlyGroundedNumbers`), trading open-ended creative prose on unrecorded topics for strict factual safety. |
+| **Looping `demo` Sequences** | Increment `current_cycle` while keeping `seq` monotonically increasing forever | Reset `seq = 1` per match loop | Prevents ambiguous `?since=<seq>` reconnect catch-up across loop boundaries at the cost of indexing balls by `(match_id, cycle)` for scorecard resets. |
+| **Slow Consumer Protection** | Disconnect WS clients whose `ws.bufferedAmount > 2 MiB` (`1008`) | Buffer indefinitely per socket | Prevents one stalled 2G/3G client from causing server OOM; client catches up gap-free via `?since=<seq>`. |
+| **External Live Feed Sync** | Poll CricketData.org `currentMatches` only when viewers are connected + emit `match_update` when matches finish | Background cron polling 24/7 | Fits safely inside CricketData.org's 100 req/day free quota while still transitioning completed live matches cleanly instead of freezing on the last ball. |
