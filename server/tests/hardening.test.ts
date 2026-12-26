@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { WebSocket } from 'ws';
 import { createAppRuntime } from '../src/app.js';
@@ -923,5 +926,83 @@ test('Multi-ball simulate stops cleanly when non-looping local match finishes in
     assert.equal(afterRes.status, 409);
   } finally {
     await runtime.stop();
+  }
+});
+
+test('Production boot purges previously seeded dev test accounts and advertises demoAccounts=false', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crickflash-prod-test-'));
+  const dbPath = path.join(tmpDir, 'shared.db');
+
+  try {
+    // 1. First boot in development mode sharing the DB (seeds fan@krikbuzz.live & admin@krikbuzz.live)
+    const devRuntime = await createAppRuntime({
+      store: new SqliteMatchStore(dbPath),
+      config: {
+        nodeEnv: 'development',
+        isProd: false,
+        enableSimulator: false,
+        redisUrl: null,
+        llmProvider: 'local',
+      },
+    });
+    const devPort = await devRuntime.start(0);
+    const devProviders = (await fetch(`http://127.0.0.1:${devPort}/api/auth/providers`).then((r) =>
+      r.json()
+    )) as { demoAccounts?: boolean };
+    assert.equal(devProviders.demoAccounts, true);
+    await devRuntime.stop();
+
+    // 2. Reboot same persistent DB in production mode with a custom admin account
+    const prodRuntime = await createAppRuntime({
+      store: new SqliteMatchStore(dbPath),
+      config: {
+        nodeEnv: 'production',
+        isProd: true,
+        jwtSecret: 'super-strong-production-secret-key-64-chars-long',
+        enableSimulator: false,
+        redisUrl: null,
+        llmProvider: 'local',
+        adminEmail: 'owner@crickflash.live',
+        adminPassword: 'OwnerStrongPassword99!',
+        fanEmail: null,
+        fanPassword: null,
+      },
+    });
+    const prodPort = await prodRuntime.start(0);
+    const prodBase = `http://127.0.0.1:${prodPort}`;
+
+    try {
+      const providers = (await fetch(`${prodBase}/api/auth/providers`).then((r) =>
+        r.json()
+      )) as { demoAccounts?: boolean };
+      assert.equal(providers.demoAccounts, false);
+
+      // Previously seeded dev accounts must no longer work
+      const fanRes = await fetch(`${prodBase}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'fan@krikbuzz.live', password: 'Fan123!' }),
+      });
+      assert.equal(fanRes.status, 401);
+
+      const devAdminRes = await fetch(`${prodBase}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@krikbuzz.live', password: 'Admin123!' }),
+      });
+      assert.equal(devAdminRes.status, 401);
+
+      // Configured production admin works normally
+      const realAdminRes = await fetch(`${prodBase}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'owner@crickflash.live', password: 'OwnerStrongPassword99!' }),
+      });
+      assert.equal(realAdminRes.status, 200);
+    } finally {
+      await prodRuntime.stop();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

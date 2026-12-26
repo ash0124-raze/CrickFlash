@@ -143,16 +143,38 @@ export function formatDeterministicCommentarySeed(ball: {
 }
 
 export async function seedDatabase(store: MatchStore, config: AppConfig): Promise<void> {
-  // Seed admin user only when explicitly configured (in prod) or dev defaults
+  if (config.isProd) {
+    // Clean up any leftover local dev test accounts in production DBs (e.g. shared Neon dev->prod DB)
+    if (config.fanEmail !== 'fan@krikbuzz.live') {
+      const removedFan = await store.deleteUserByEmail('fan@krikbuzz.live');
+      if (removedFan) {
+        console.info('[Seed] Removed leftover dev fan account from production database.');
+      }
+    }
+    if (config.adminEmail !== 'admin@krikbuzz.live' || config.adminPassword === 'Admin123!') {
+      const removedAdmin = await store.deleteUserByEmail('admin@krikbuzz.live');
+      if (removedAdmin) {
+        console.info('[Seed] Removed leftover default dev admin account from production database.');
+      }
+    }
+  }
+
+  // Seed admin user when configured (reject insecure default dev password in production)
   if (config.adminEmail && config.adminPassword) {
-    const existingAdmin = await store.findUserByEmail(config.adminEmail);
-    if (!existingAdmin) {
-      await store.createUser({
-        email: config.adminEmail,
-        name: 'Match Referee (Admin)',
-        passwordHash: hashPassword(config.adminPassword),
-        role: 'admin',
-      });
+    if (config.isProd && config.adminPassword === 'Admin123!') {
+      console.warn(
+        '[Seed] Refusing to seed default dev admin password Admin123! in production; set a strong ADMIN_PASSWORD.'
+      );
+    } else {
+      const existingAdmin = await store.findUserByEmail(config.adminEmail);
+      if (!existingAdmin) {
+        await store.createUser({
+          email: config.adminEmail,
+          name: 'Match Referee (Admin)',
+          passwordHash: hashPassword(config.adminPassword),
+          role: 'admin',
+        });
+      }
     }
   }
 

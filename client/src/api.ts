@@ -89,7 +89,9 @@ export const api = {
   },
 
   getAuthProviders() {
-    return request<{ google: boolean; googleToken: boolean }>('/api/auth/providers');
+    return request<{ google: boolean; googleToken: boolean; demoAccounts?: boolean }>(
+      '/api/auth/providers'
+    );
   },
 
   exchangeGoogleCode(code: string) {

@@ -86,6 +86,7 @@ export function createAuthRouter(
     res.json({
       google: googleAuth.isOAuthFlowEnabled(),
       googleToken: googleAuth.isTokenVerificationEnabled(),
+      demoAccounts: !config.isProd,
     });
   });
 

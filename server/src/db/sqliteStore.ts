@@ -428,6 +428,11 @@ export class SqliteMatchStore implements MatchStore {
     return row ? rowToUser(row) : null;
   }
 
+  async deleteUserByEmail(email: string): Promise<boolean> {
+    const info = this.db.prepare('DELETE FROM users WHERE email = ?').run(email.trim().toLowerCase());
+    return info.changes > 0;
+  }
+
   async ensureMatchExists(match: Omit<MatchRecord, 'updatedAt'>): Promise<boolean> {
     const existing = this.db
       .prepare('SELECT id FROM matches WHERE id = ?')

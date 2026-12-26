@@ -41,6 +41,7 @@ export function AuthModal({ open, initialError, onClose, onAuthenticated }: Auth
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialError ?? null);
   const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
+  const [demoAccountsEnabled, setDemoAccountsEnabled] = useState<boolean>(import.meta.env.DEV);
 
   useEffect(() => {
     if (initialError) {
@@ -52,8 +53,14 @@ export function AuthModal({ open, initialError, onClose, onAuthenticated }: Auth
     if (!open) return;
     api
       .getAuthProviders()
-      .then((res) => setGoogleEnabled(res.google))
-      .catch(() => setGoogleEnabled(false));
+      .then((res) => {
+        setGoogleEnabled(res.google);
+        setDemoAccountsEnabled(import.meta.env.DEV && res.demoAccounts !== false);
+      })
+      .catch(() => {
+        setGoogleEnabled(false);
+        setDemoAccountsEnabled(import.meta.env.DEV);
+      });
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -238,27 +245,29 @@ export function AuthModal({ open, initialError, onClose, onAuthenticated }: Auth
           </button>
         </form>
 
-        <div className="demo-accounts">
-          <div className="muted-xs">Local test accounts (development only):</div>
-          <div className="demo-btn-row">
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={loading}
-              onClick={() => quickDemoLogin('fan@krikbuzz.live', 'Fan123!')}
-            >
-              <SolarIcon name="user-check-linear" size={14} /> Demo Fan
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={loading}
-              onClick={() => quickDemoLogin('admin@krikbuzz.live', 'Admin123!')}
-            >
-              <SolarIcon name="shield-linear" size={14} /> Match Admin
-            </button>
+        {import.meta.env.DEV && demoAccountsEnabled && (
+          <div className="demo-accounts">
+            <div className="muted-xs">Local test accounts (development only):</div>
+            <div className="demo-btn-row">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={loading}
+                onClick={() => quickDemoLogin('fan@krikbuzz.live', 'Fan123!')}
+              >
+                <SolarIcon name="user-check-linear" size={14} /> Demo Fan
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={loading}
+                onClick={() => quickDemoLogin('admin@krikbuzz.live', 'Admin123!')}
+              >
+                <SolarIcon name="shield-linear" size={14} /> Match Admin
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

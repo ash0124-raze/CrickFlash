@@ -74,6 +74,7 @@ export interface MatchStore {
   findUserByEmail(email: string): Promise<User | null>;
   findUserByGoogleId(googleId: string): Promise<User | null>;
   findUserById(id: string): Promise<User | null>;
+  deleteUserByEmail(email: string): Promise<boolean>;
 
   // Matches & Balls
   listMatches(): Promise<MatchDetailView[]>;

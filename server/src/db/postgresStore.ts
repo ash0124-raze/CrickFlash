@@ -391,6 +391,13 @@ export class PostgresMatchStore implements MatchStore {
     return res.rows[0] ? rowToUser(res.rows[0]) : null;
   }
 
+  async deleteUserByEmail(email: string): Promise<boolean> {
+    const res = await this.pool.query('DELETE FROM users WHERE email = $1', [
+      email.trim().toLowerCase(),
+    ]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
   async ensureMatchExists(match: Omit<MatchRecord, 'updatedAt'>): Promise<boolean> {
     const now = new Date().toISOString();
     const res = await this.pool.query(
