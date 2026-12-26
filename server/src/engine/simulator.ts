@@ -1,4 +1,4 @@
-import { MatchStore } from '../db/store.js';
+import { ConflictError, MatchStore } from '../db/store.js';
 import { AiService } from '../services/aiService.js';
 import { WsHub } from '../services/wsHub.js';
 import { ExtraType, NewBallInput, WicketType } from '../types.js';
@@ -283,7 +283,13 @@ export class BallSimulator {
             return !this.isIdlePaused(m.id);
           });
           for (const target of targets) {
-            await this.simulateSingleBall(target.id);
+            try {
+              await this.simulateSingleBall(target.id);
+            } catch (err) {
+              if (!(err instanceof ConflictError)) {
+                console.error(`[BallSimulator] Tick error for ${target.id}:`, err);
+              }
+            }
           }
         } catch (err) {
           console.error('[BallSimulator] Tick error:', err);

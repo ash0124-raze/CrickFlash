@@ -504,7 +504,9 @@ export function createMatchesRouter(deps: {
           const r = await simulator.simulateSingleBall(matchId);
           simulatedBalls.push(r.ball);
           latestMatch = r.match;
-          if (r.inningsCompleted) break;
+          if (r.inningsCompleted || (r.match.status === 'completed' && !r.match.loopForever)) {
+            break;
+          }
         }
         res.json({ balls: simulatedBalls, match: latestMatch });
         return;
@@ -539,6 +541,7 @@ export function createMatchesRouter(deps: {
         const r = await simulator.simulateSingleBall(matchId, override);
         simulatedBalls.push(r.ball);
         latestMatch = r.match;
+        if (r.match.status === 'completed' && !r.match.loopForever) break;
       }
 
       res.json({ balls: simulatedBalls, match: latestMatch });

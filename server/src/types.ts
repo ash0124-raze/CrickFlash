@@ -288,4 +288,5 @@ export type PubSubEvent =
   | { type: 'chat'; matchId: string; message: ChatMessageRecord }
   | { type: 'leaderboard'; matchId: string; leaderboard: LeaderboardEntry[] }
   | { type: 'innings_summary'; matchId: string; summary: InningsSummaryRecord }
-  | { type: 'cycle_reset'; matchId: string; cycle: number; match: MatchDetailView };
+  | { type: 'cycle_reset'; matchId: string; cycle: number; match: MatchDetailView }
+  | { type: 'match_update'; matchId: string; match: MatchDetailView };

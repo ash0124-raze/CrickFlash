@@ -156,13 +156,21 @@ export function HeroStage({
         <div className="hero-copy-col">
           {match && (
             <div className="hero-live-chip tabular" aria-live="polite">
-              <span className="pulse-dot" aria-hidden="true" />
+              {match.status === 'live' ? (
+                <span className="pulse-dot" aria-hidden="true" />
+              ) : (
+                <SolarIcon
+                  name={match.status === 'completed' ? 'cup-star-linear' : 'pause-linear'}
+                  size={13}
+                />
+              )}
               <span>
                 {match.teamAShort} vs {match.teamBShort}
               </span>
               <span className="chip-sep" aria-hidden="true" />
               <strong>
                 {match.runs}/{match.wickets} ({match.overs} ov)
+                {match.status === 'completed' ? ' · Final' : ''}
               </strong>
             </div>
           )}

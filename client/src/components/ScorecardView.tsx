@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { InningsSummarySnapshot, MatchDetailView } from '../types';
 
 interface ScorecardViewProps {
@@ -112,6 +112,27 @@ function InningsTable({ inn, isExternalFeed }: { inn: InningsSummarySnapshot; is
 
 export function ScorecardView({ match }: ScorecardViewProps) {
   const [selectedInnings, setSelectedInnings] = useState<1 | 2>(match.currentInnings);
+  const prevMatchKeyRef = useRef<string>(`${match.id}:${match.currentCycle}`);
+  const prevInningsRef = useRef<1 | 2>(match.currentInnings);
+
+  useEffect(() => {
+    const key = `${match.id}:${match.currentCycle}`;
+    if (prevMatchKeyRef.current !== key) {
+      prevMatchKeyRef.current = key;
+      prevInningsRef.current = match.currentInnings;
+      setSelectedInnings(match.currentInnings);
+      return;
+    }
+    if (match.currentInnings !== prevInningsRef.current) {
+      prevInningsRef.current = match.currentInnings;
+      setSelectedInnings(match.currentInnings);
+      return;
+    }
+    if (selectedInnings === 2 && !match.innings2) {
+      setSelectedInnings(1);
+    }
+  }, [match.id, match.currentCycle, match.currentInnings, match.innings2, selectedInnings]);
+
   const activeInn =
     selectedInnings === 2 && match.innings2 ? match.innings2 : match.innings1;
   const inn1Short =

@@ -93,6 +93,7 @@ export class CricketDataSyncService {
   private hitsLimit = 100;
   private syncedMatchIds = new Set<string>();
   private lastSnapshots = new Map<string, SnapshotTracker>();
+  private missingCounts = new Map<string, number>();
 
   constructor(
     private readonly config: AppConfig,
@@ -214,17 +215,29 @@ export class CricketDataSyncService {
 
     this.syncing = true;
     try {
+      const existingMatches = await this.store.listMatches();
+      const trackedLiveMatches = existingMatches.filter(
+        (m) => m.id.startsWith('cd-') && m.status === 'live'
+      );
+      const trackedLiveIds = new Set(trackedLiveMatches.map((m) => m.id));
+
       const page0 = await this.fetchCurrentMatchesPage(0);
       const collected = [...page0.items];
 
-      const hasLiveOnPage0 = collected.some(
-        (m) => m.matchStarted && !m.matchEnded && Array.isArray(m.teams) && m.teams.length >= 2
-      );
+      const hasAnyLive = () =>
+        collected.some(
+          (m) => m.matchStarted && !m.matchEnded && Array.isArray(m.teams) && m.teams.length >= 2
+        );
+      const hasMissingTracked = () =>
+        Array.from(trackedLiveIds).some(
+          (tid) => !collected.some((m) => `cd-${m.id.slice(0, 8)}` === tid)
+        );
 
-      // CricAPI pages 25 matches per request and does not guarantee live matches sit on offset=0
+      // CricAPI pages 25 matches per request and does not guarantee live matches sit on offset=0.
+      // Paginate further when no live match is on page 0 OR a previously tracked live match moved pages.
       let offset = 25;
       while (
-        !hasLiveOnPage0 &&
+        (!hasAnyLive() || hasMissingTracked()) &&
         collected.length < page0.totalRows &&
         offset <= 50 &&
         this.hitsToday < Math.max(10, this.hitsLimit - 5)
@@ -232,31 +245,76 @@ export class CricketDataSyncService {
         const nextPage = await this.fetchCurrentMatchesPage(offset);
         if (nextPage.items.length === 0) break;
         collected.push(...nextPage.items);
-        if (
-          nextPage.items.some(
-            (m) => m.matchStarted && !m.matchEnded && Array.isArray(m.teams) && m.teams.length >= 2
-          )
-        ) {
+        if (hasAnyLive() && !hasMissingTracked()) {
           break;
         }
         offset += 25;
       }
 
       const deduped = Array.from(new Map(collected.map((m) => [m.id, m])).values());
+      const seenExternalIds = new Set(deduped.map((m) => `cd-${m.id.slice(0, 8)}`));
+
       const validStarted = deduped.filter(
         (m) => m.matchStarted && Array.isArray(m.teams) && m.teams.length >= 2
       );
       const liveOnes = validStarted.filter((m) => !m.matchEnded);
       const endedOnes = validStarted.filter((m) => Boolean(m.matchEnded));
 
-      // Prioritize live matches; only keep up to 2 recent resulted matches when few live matches exist
-      const selected =
+      // Always keep any previously tracked live matches that just finished, plus up to 8 live
+      // matches (and up to 2 recent results when few live matches exist).
+      const finishedTracked = endedOnes.filter((m) =>
+        trackedLiveIds.has(`cd-${m.id.slice(0, 8)}`)
+      );
+      const recentEnded =
         liveOnes.length >= 2
-          ? liveOnes.slice(0, 8)
-          : [...liveOnes, ...endedOnes.slice(0, 2)].slice(0, 8);
+          ? []
+          : endedOnes
+              .filter((m) => !trackedLiveIds.has(`cd-${m.id.slice(0, 8)}`))
+              .slice(0, 2);
+
+      const selectedMap = new Map<string, CricApiMatchItem>();
+      for (const item of [...liveOnes.slice(0, 8), ...finishedTracked, ...recentEnded]) {
+        selectedMap.set(item.id, item);
+      }
+      const selected = Array.from(selectedMap.values());
 
       for (const item of selected) {
+        this.missingCounts.delete(`cd-${item.id.slice(0, 8)}`);
         await this.ingestMatch(item);
+      }
+
+      // If all CricAPI pages were checked and a previously live cd-* match disappeared across
+      // consecutive syncs, mark it completed so viewers are never left stranded on a stale feed.
+      const scannedAllPages = page0.totalRows > 0 && collected.length >= page0.totalRows;
+      for (const tracked of trackedLiveMatches) {
+        if (seenExternalIds.has(tracked.id)) {
+          this.missingCounts.delete(tracked.id);
+          continue;
+        }
+        if (!scannedAllPages) continue;
+        const misses = (this.missingCounts.get(tracked.id) ?? 0) + 1;
+        this.missingCounts.set(tracked.id, misses);
+        if (misses >= 2) {
+          const rec = await this.store.getMatchRecord(tracked.id);
+          if (rec && rec.status === 'live') {
+            const finalText = rec.resultText || 'Match concluded';
+            await this.store.upsertExternalMatch({
+              ...rec,
+              status: 'completed',
+              winner: rec.winner || finalText,
+              resultText: finalText,
+            });
+            const updatedDetail = await this.store.getMatchDetail(tracked.id);
+            if (updatedDetail) {
+              await this.wsHub.publishEvent({
+                type: 'match_update',
+                matchId: tracked.id,
+                match: updatedDetail,
+              });
+            }
+          }
+          this.missingCounts.delete(tracked.id);
+        }
       }
 
       this.lastSyncAt = new Date().toISOString();
@@ -349,8 +407,27 @@ export class CricketDataSyncService {
     });
     this.syncedMatchIds.add(matchId);
 
+    const metadataChanged =
+      !existingRecord ||
+      existingRecord.status !== status ||
+      existingRecord.currentInnings !== activeInnings ||
+      existingRecord.resultText !== (item.status || null) ||
+      existingRecord.winner !== (item.matchEnded ? item.status || null : null);
+
     const activeExt = activeInnings === 2 ? innings2Score : innings1Score;
-    if (!activeExt) return;
+    if (!activeExt) {
+      if (metadataChanged) {
+        const updated = await this.store.getMatchDetail(matchId);
+        if (updated) {
+          await this.wsHub.publishEvent({
+            type: 'match_update',
+            matchId,
+            match: updated,
+          });
+        }
+      }
+      return;
+    }
 
     const targetRuns = activeExt.runs;
     const targetWickets = activeExt.wickets;
@@ -372,6 +449,16 @@ export class CricketDataSyncService {
         wickets: targetWickets,
         legalBalls: targetLegalBalls,
       });
+      if (metadataChanged) {
+        const updated = await this.store.getMatchDetail(matchId);
+        if (updated) {
+          await this.wsHub.publishEvent({
+            type: 'match_update',
+            matchId,
+            match: updated,
+          });
+        }
+      }
       return;
     }
 

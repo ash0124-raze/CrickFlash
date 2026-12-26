@@ -86,6 +86,9 @@ export function App() {
     'connecting'
   );
   const [wicketFlash, setWicketFlash] = useState<BallRecord | null>(null);
+  const [dismissedCompleteId, setDismissedCompleteId] = useState<string | null>(null);
+  const [switchCountdown, setSwitchCountdown] = useState<number | null>(null);
+  const prevMatchStatusRef = useRef<{ id: string; status: string } | null>(null);
 
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(AUTH_TOKEN_KEY));
   const [user, setUser] = useState<PublicUser | null>(null);
@@ -149,6 +152,16 @@ export function App() {
     }
     el.scrollIntoView({ behavior: 'auto' });
   }, []);
+
+  const refreshMatchList = useCallback(async () => {
+    if (isOffline) return;
+    try {
+      const res = await api.listMatches();
+      setMatches(res.matches);
+    } catch {
+      // ignore transient background refresh failure
+    }
+  }, [isOffline]);
 
   // Apply theme attribute & persist choices
   useEffect(() => {
@@ -442,6 +455,30 @@ export function App() {
             if (nextMatch) {
               setMatch(nextMatch);
               saveOfflineSnapshot(activeMatchId, nextMatch);
+              setMatches((prev) =>
+                prev.map((m) =>
+                  m.id === nextMatch.id
+                    ? {
+                        ...m,
+                        status: nextMatch.status,
+                        currentCycle: nextMatch.currentCycle,
+                        currentInnings: nextMatch.currentInnings,
+                        battingTeam: nextMatch.battingTeam,
+                        bowlingTeam: nextMatch.bowlingTeam,
+                        runs: nextMatch.runs,
+                        wickets: nextMatch.wickets,
+                        overs: nextMatch.overs,
+                        runRate: nextMatch.runRate,
+                        lastSeq: nextMatch.lastSeq,
+                        winner: nextMatch.winner,
+                        resultText: nextMatch.resultText,
+                      }
+                    : m
+                )
+              );
+              if (nextMatch.status === 'completed') {
+                void refreshMatchList();
+              }
             } else {
               setMatch((prev) =>
                 prev && ball.cycle === prev.currentCycle
@@ -508,10 +545,39 @@ export function App() {
             });
           } else if (msg.type === 'cycle_reset' && msg.match) {
             const resetMatch = msg.match as MatchDetailView;
+            lastSeqRef.current = resetMatch.lastSeq;
             setMatch(resetMatch);
-            setBalls([]);
+            setBalls(resetMatch.recentBalls ?? []);
             setPredictions([]);
             saveOfflineSnapshot(activeMatchId, resetMatch);
+            void refreshMatchList();
+          } else if (msg.type === 'match_update' && msg.match) {
+            const updatedMatch = msg.match as MatchDetailView;
+            lastSeqRef.current = Math.max(lastSeqRef.current, updatedMatch.lastSeq);
+            setMatch(updatedMatch);
+            saveOfflineSnapshot(activeMatchId, updatedMatch);
+            setMatches((prev) =>
+              prev.map((m) =>
+                m.id === updatedMatch.id
+                  ? {
+                      ...m,
+                      status: updatedMatch.status,
+                      currentCycle: updatedMatch.currentCycle,
+                      currentInnings: updatedMatch.currentInnings,
+                      battingTeam: updatedMatch.battingTeam,
+                      bowlingTeam: updatedMatch.bowlingTeam,
+                      runs: updatedMatch.runs,
+                      wickets: updatedMatch.wickets,
+                      overs: updatedMatch.overs,
+                      runRate: updatedMatch.runRate,
+                      lastSeq: updatedMatch.lastSeq,
+                      winner: updatedMatch.winner,
+                      resultText: updatedMatch.resultText,
+                    }
+                  : m
+              )
+            );
+            void refreshMatchList();
           } else if (msg.type === 'sync') {
             api
               .getMatch(activeMatchId)
@@ -550,7 +616,64 @@ export function App() {
       if (retryTimer !== null) clearTimeout(retryTimer);
       ws?.close();
     };
-  }, [selectedMatchId, isOffline, token, triggerWicketNotification]);
+  }, [selectedMatchId, isOffline, token, triggerWicketNotification, refreshMatchList]);
+
+  const nextLiveMatch =
+    matches.find((m) => m.id !== match?.id && m.id.startsWith('cd-') && m.status === 'live') ??
+    matches.find((m) => m.id !== match?.id && m.id.startsWith('local-') && m.status === 'live') ??
+    matches.find((m) => m.id !== match?.id && m.status === 'live') ??
+    null;
+
+  // Keep match selector fresh so finished matches update and newly started live matches appear
+  useEffect(() => {
+    if (isOffline) return;
+    const intervalMs = match?.status === 'completed' ? 15_000 : 30_000;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      void refreshMatchList();
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [isOffline, match?.status, refreshMatchList]);
+
+  // Detect live -> completed transition on the watched match and offer smooth next-match handoff
+  useEffect(() => {
+    if (!match) {
+      prevMatchStatusRef.current = null;
+      return;
+    }
+    const prev = prevMatchStatusRef.current;
+    const transitionedToCompleted =
+      prev !== null && prev.id === match.id && prev.status !== 'completed' && match.status === 'completed';
+
+    if (transitionedToCompleted) {
+      void refreshMatchList();
+      setDismissedCompleteId(null);
+      setSwitchCountdown(8);
+    } else if (!prev || prev.id !== match.id || match.status !== 'completed') {
+      setSwitchCountdown(null);
+    }
+
+    prevMatchStatusRef.current = { id: match.id, status: match.status };
+  }, [match?.id, match?.status, refreshMatchList]);
+
+  useEffect(() => {
+    if (switchCountdown === null) return;
+    if (!nextLiveMatch || dismissedCompleteId === match?.id) {
+      setSwitchCountdown(null);
+      return;
+    }
+    if (switchCountdown <= 0) {
+      const targetId = nextLiveMatch.id;
+      setSwitchCountdown(null);
+      userSelectedMatchRef.current = false;
+      setSelectedMatchId(targetId);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSwitchCountdown((c) => (c === null ? null : c - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [switchCountdown, nextLiveMatch?.id, dismissedCompleteId, match?.id]);
 
   function handleAuthenticated(newToken: string, newUser: PublicUser) {
     localStorage.setItem(AUTH_TOKEN_KEY, newToken);
@@ -788,6 +911,9 @@ export function App() {
               }
               lastSeqRef.current = Math.max(lastSeqRef.current, updated.lastSeq);
               saveOfflineSnapshot(updated.id, updated);
+              if (updated.status === 'completed') {
+                void refreshMatchList();
+              }
             }}
             onSyncedExternalMatches={async () => {
               const list = await api.listMatches();
@@ -843,6 +969,43 @@ export function App() {
           </div>
         ) : (
           <>
+            {match.status === 'completed' && nextLiveMatch && dismissedCompleteId !== match.id && (
+              <div className="match-complete-banner" role="status" aria-live="polite">
+                <div className="match-complete-info">
+                  <SolarIcon name="cup-star-linear" size={16} />
+                  <span>
+                    <strong>Match finished.</strong>{' '}
+                    {match.resultText ? `${match.resultText} · ` : ''}
+                    Live now: <strong>{nextLiveMatch.teamAShort} vs {nextLiveMatch.teamBShort}</strong>
+                    {switchCountdown !== null ? ` · switching in ${switchCountdown}s` : ''}
+                  </span>
+                </div>
+                <div className="match-complete-actions">
+                  <button
+                    type="button"
+                    className="btn-primary btn-xs"
+                    onClick={() => {
+                      setSwitchCountdown(null);
+                      userSelectedMatchRef.current = false;
+                      setSelectedMatchId(nextLiveMatch.id);
+                    }}
+                  >
+                    Watch {nextLiveMatch.teamAShort} vs {nextLiveMatch.teamBShort}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    onClick={() => {
+                      setSwitchCountdown(null);
+                      setDismissedCompleteId(match.id);
+                    }}
+                  >
+                    Stay here
+                  </button>
+                </div>
+              </div>
+            )}
+
             <ScoreboardHero match={match} balls={balls} wicketFlash={wicketFlash} />
 
             {/* Mobile navigation tabs (< 960px) */}

@@ -700,3 +700,228 @@ test('CricketDataSync paginates to offset=25 when offset=0 has only resulted mat
     await runtime.stop();
   }
 });
+
+test('CricketDataSync marks finished tracked match completed with match_update WS push even when >=2 live matches exist and score delta is 0', async () => {
+  const store = new SqliteMatchStore(':memory:');
+  const runtime = await createAppRuntime({
+    store,
+    config: {
+      enableSimulator: false,
+      cricketDataApiKey: 'test-cric-key',
+      cricketDataPollIntervalMs: 0,
+      redisUrl: null,
+      llmProvider: 'local',
+    },
+  });
+
+  const port = await runtime.start(0);
+  const origFetch = globalThis.fetch;
+  let phase: 'live' | 'finished' = 'live';
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const urlStr = String(input);
+    if (!urlStr.includes('api.cricapi.com')) {
+      return origFetch(input);
+    }
+
+    const matchC =
+      phase === 'live'
+        ? {
+            id: 'cccc3333-0000-0000-0000-000000000003',
+            name: 'Team C vs Team Z',
+            matchType: 't20',
+            status: 'Team C need 1 run in 1 ball',
+            teams: ['Team C', 'Team Z'],
+            matchStarted: true,
+            matchEnded: false,
+            score: [
+              { r: 170, w: 6, o: 20, inning: 'Team Z Inning 1' },
+              { r: 175, w: 4, o: 20, inning: 'Team C Inning 1' },
+            ],
+          }
+        : {
+            id: 'cccc3333-0000-0000-0000-000000000003',
+            name: 'Team C vs Team Z',
+            matchType: 't20',
+            status: 'Team C won by 6 wickets',
+            teams: ['Team C', 'Team Z'],
+            matchStarted: true,
+            matchEnded: true,
+            score: [
+              { r: 170, w: 6, o: 20, inning: 'Team Z Inning 1' },
+              { r: 175, w: 4, o: 20, inning: 'Team C Inning 1' },
+            ],
+          };
+
+    return new Response(
+      JSON.stringify({
+        status: 'success',
+        info: { hitsToday: 1, hitsLimit: 100, totalRows: 3, offsetRows: 0 },
+        data: [
+          {
+            id: 'dddd4444-0000-0000-0000-000000000004',
+            name: 'Live Match Two',
+            matchType: 't20',
+            status: 'Team D batting',
+            teams: ['Team D', 'Team E'],
+            matchStarted: true,
+            matchEnded: false,
+            score: [{ r: 60, w: 1, o: 7.2, inning: 'Team D Inning 1' }],
+          },
+          {
+            id: 'eeee5555-0000-0000-0000-000000000005',
+            name: 'Live Match Three',
+            matchType: 't20',
+            status: 'Team F batting',
+            teams: ['Team F', 'Team G'],
+            matchStarted: true,
+            matchEnded: false,
+            score: [{ r: 42, w: 0, o: 5.0, inning: 'Team F Inning 1' }],
+          },
+          matchC,
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    await runtime.cricketDataSync.syncNow();
+
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?matchId=cd-cccc3333`);
+    const events: Array<{ type: string; match?: { status?: string; resultText?: string | null } }> = [];
+
+    await new Promise<void>((resolve, reject) => {
+      ws.on('message', (raw) => {
+        const parsed = JSON.parse(String(raw)) as {
+          type: string;
+          match?: { status?: string; resultText?: string | null };
+        };
+        events.push(parsed);
+        if (parsed.type === 'sync') resolve();
+      });
+      ws.on('error', reject);
+    });
+
+    const matchUpdatePromise = new Promise<{
+      type: string;
+      match?: { status?: string; resultText?: string | null };
+    }>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for match_update WS event')), 3000);
+      ws.on('message', (raw) => {
+        const parsed = JSON.parse(String(raw)) as {
+          type: string;
+          match?: { status?: string; resultText?: string | null };
+        };
+        if (parsed.type === 'match_update') {
+          clearTimeout(timer);
+          resolve(parsed);
+        }
+      });
+    });
+
+    phase = 'finished';
+    await runtime.cricketDataSync.syncNow();
+
+    const updateEvent = await matchUpdatePromise;
+    assert.equal(updateEvent.type, 'match_update');
+    assert.equal(updateEvent.match?.status, 'completed');
+    assert.equal(updateEvent.match?.resultText, 'Team C won by 6 wickets');
+
+    const listed = await store.listMatches();
+    const endedMatch = listed.find((m) => m.id === 'cd-cccc3333');
+    assert.equal(endedMatch?.status, 'completed');
+    assert.equal(endedMatch?.resultText, 'Team C won by 6 wickets');
+
+    ws.close();
+  } finally {
+    globalThis.fetch = origFetch;
+    await runtime.stop();
+  }
+});
+
+test('Multi-ball simulate stops cleanly when non-looping local match finishes instead of returning 409', async () => {
+  const store = new SqliteMatchStore(':memory:');
+  const runtime = await createAppRuntime({
+    store,
+    config: {
+      enableSimulator: false,
+      redisUrl: null,
+      llmProvider: 'local',
+    },
+  });
+
+  const port = await runtime.start(0);
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const adminLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@krikbuzz.live', password: 'Admin123!' }),
+    }).then((r) => r.json() as Promise<{ token: string }>);
+
+    const createRes = await fetch(`${baseUrl}/api/matches`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminLogin.token}`,
+      },
+      body: JSON.stringify({
+        teamA: 'North Tigers',
+        teamB: 'South Lions',
+        oversLimit: 1,
+        autoSimulate: false,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = ((await createRes.json()) as { match: { id: string } }).match;
+
+    // Finish innings 1 cleanly using action: 'over' (oversLimit=1 => 6 legal balls)
+    const inn1Res = await fetch(`${baseUrl}/api/matches/${created.id}/simulate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminLogin.token}`,
+      },
+      body: JSON.stringify({ action: 'over' }),
+    });
+    assert.equal(inn1Res.status, 200);
+    const inn1Body = (await inn1Res.json()) as {
+      match: { currentInnings: number; status: string };
+    };
+    assert.equal(inn1Body.match.currentInnings, 2);
+    assert.equal(inn1Body.match.status, 'live');
+
+    // Overshoot simulate into innings 2 completion: must finish cleanly with HTTP 200
+    const inn2Res = await fetch(`${baseUrl}/api/matches/${created.id}/simulate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminLogin.token}`,
+      },
+      body: JSON.stringify({ count: 30 }),
+    });
+    assert.equal(inn2Res.status, 200);
+    const inn2Body = (await inn2Res.json()) as {
+      balls: unknown[];
+      match: { status: string; resultText: string | null };
+    };
+    assert.ok(inn2Body.balls.length >= 1);
+    assert.equal(inn2Body.match.status, 'completed');
+    assert.ok(Boolean(inn2Body.match.resultText));
+
+    // Only once already completed should further simulation reject with 409
+    const afterRes = await fetch(`${baseUrl}/api/matches/${created.id}/simulate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminLogin.token}`,
+      },
+      body: JSON.stringify({ count: 1 }),
+    });
+    assert.equal(afterRes.status, 409);
+  } finally {
+    await runtime.stop();
+  }
+});
